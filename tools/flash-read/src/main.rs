@@ -12,7 +12,8 @@ use std::process::ExitCode;
 use std::sync::atomic::Ordering;
 
 const USAGE: &str =
-    "usage: flash-read <device.conf> <probe | id | dump <file>> [--send --bus <bus>]
+    "usage: flash-read <device.conf> <edid | probe | id | dump <file>> [--send --bus <bus>]
+  edid    read the EDID, as any computer does when a monitor is plugged in; no ISP traffic
   probe   enter ISP mode, read its reply, leave
   id      also read which flash chip is selected, its JEDEC ID and status
   dump    read the selected flash twice and save it if both reads agree
@@ -21,6 +22,7 @@ Without --send nothing is sent: the transactions are printed.
 
 #[derive(PartialEq)]
 enum Stage {
+    Edid,
     Probe,
     Id,
     Dump(PathBuf),
@@ -183,6 +185,9 @@ fn dry_run(dev: &Device, stage: &Stage) -> Result<(), String> {
     println!("Windows cannot send the lone START-STOPs, and puts a STOP after each entry byte.\n");
     let mut bus = Trace(sim::Sim::new(dev, Vec::new()));
     check_monitor(&mut bus, dev)?;
+    if *stage == Stage::Edid {
+        return Ok(());
+    }
     if !matches!(stage, Stage::Dump(_)) {
         return probe_or_id(&mut bus, dev, stage);
     }
@@ -265,6 +270,7 @@ fn run() -> Result<(), String> {
         args.remove(i);
     }
     let (conf, stage) = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [conf, "edid"] => (conf, Stage::Edid),
         [conf, "probe"] => (conf, Stage::Probe),
         [conf, "id"] => (conf, Stage::Id),
         [conf, "dump", out] => (conf, Stage::Dump(out.into())),
@@ -281,6 +287,7 @@ fn run() -> Result<(), String> {
     catch_interrupts();
     check_monitor(&mut bus, &dev)?;
     match &stage {
+        Stage::Edid => Ok(()),
         Stage::Dump(out) => dump(&mut bus, &dev, out),
         _ => probe_or_id(&mut Trace(bus), &dev, &stage),
     }

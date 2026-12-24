@@ -17,6 +17,7 @@ On Linux `--bus` is `/dev/i2c-N`. On Windows `tools/ddc-probe.ps1` shows which `
 
 | Stage | Sends |
 | --- | --- |
+| `edid` | one ordinary EDID read, no ISP traffic |
 | `probe` | entry, reads the ISP's reply, exit |
 | `id` | the same, plus a read of the flash select register, the JEDEC ID and the status register |
 | `dump` | the same, then the whole selected chip twice. The pauses alone take about 15 hours |
