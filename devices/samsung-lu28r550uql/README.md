@@ -7,6 +7,7 @@ Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change
 - EDID `SAM1015`, name `LU28R55`, made week 16/2023. That is with the menu's DisplayPort version at 1.1; at 1.2 it reports `SAM1016` (2026-12-24).
 - Ports: HDMI 1, HDMI 2, DisplayPort, SERVICE (USB, for updates), 19 V DC ([manual](https://downloadcenter.samsung.com/content/UM/202004/20200424093114575/BN46-01082A-Eng.pdf), p. 13).
 - Tested from Windows 11, GeForce RTX 3060 Ti, driver 32.0.16.2147, over DisplayPort.
+- **Until the evening of 2026-12-24 a KVM switch sat between the PC and this monitor**, unnoticed while measuring. Everything below went through it unless it says otherwise. Since then the cable goes straight from the graphics card.
 
 ## Faults
 
@@ -28,10 +29,11 @@ No trigger has been found:
 
 - After a reset it has started again in 22 seconds, in under a minute, after about 8 and 18 minutes, and after 21 to 42 minutes.
 - It does not need Power Display, [OpenRGB](https://openrgb.org) (closed for the 22-second case), the screens switching off or PC sleep. `tools/ddc-watch.ps1` saw it start with the PC in use.
-- A full `tools/ddc-probe.ps1` run (reads and a capability request) came seconds before one hang, and caused none on the next try.
+- A full `tools/ddc-probe.ps1` run (reads and a capability request) came right before a hang twice, and caused none once.
+- The KVM is not needed: with it removed, it hung about 5 minutes after the last reconnect, while a probe with no pause between requests was running, and the EDID read failed the same way. The cables were rearranged at the same time, and which one went where is not certain.
 - The owner has seen it with the menu's DisplayPort version at 1.1 and at 1.2.
 
-Even when it works, some requests fail. With no pause between requests, every second read failed at once with `0xC0262582`. With 50 ms pauses most reads pass, but some still fail (`0xC0262583`, `0xC0262589`, checksum `0xC026258B`), so a tool has to retry. Two reads about 6 s apart, each retried, have both failed on a monitor that then recovered by itself.
+Even when it works, some requests fail (measured through the KVM, not repeated without it). With no pause between requests, every second read failed at once with `0xC0262582`. With 50 ms pauses most reads pass, but some still fail (`0xC0262583`, `0xC0262589`, checksum `0xC026258B`), so a tool has to retry. Two reads about 6 s apart, each retried, have both failed on a monitor that then recovered by itself.
 
 ### What works over DDC/CI
 
@@ -102,6 +104,7 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 - The interrupt alone answers reads, and no power, menu or input flag was found that would make them fail on the bus.
 - The cause of the hang is not found. Candidates, none proven: the hardware that carries DisplayPort AUX to I2C getting stuck; port 3 wedging in the middle of a write; the port's interrupt mask (`0xF093`) never being restored.
 - The request-pending flag (`2Ah.4`) stays set after the 1 s timeout (`bank03:AB07`), and the main loop then waits 1 s for it twice on each pass, which would explain the menu lag. The flag alone does not explain the failing requests: the interrupt answers reads without looking at it, and any complete write would clear it.
+- A second search for the cause found no path in the code that explains every symptom. Its best reading, not proven, is that the AUX to I2C hardware stops partway through a write and leaves port 3 waiting. Reading only the EDID for hours would tell whether the DDC/CI code is involved at all.
 - Input switching was traced (`bank05:CAC2`) and found to write none of the port's registers, so what it resets is not known.
 
 ### A patch to try, once there is a way back
