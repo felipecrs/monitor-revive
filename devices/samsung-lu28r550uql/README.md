@@ -12,7 +12,7 @@ Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change
 
 ### DDC/CI stops answering
 
-Seen on 2026-12-24. Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) after about 60 ms, while a second monitor on the same GPU answers. **Replugging the DisplayPort cable fixes it** (twice so far), and so does **switching the monitor's input to HDMI and back** (once), both without touching its power. How long it takes to start is unknown. The owner has also seen it with the menu's DisplayPort version at 1.1 and at 1.2.
+Seen on 2026-12-24. Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) after about 60 ms, while a second monitor on the same GPU answers. **Replugging the DisplayPort cable fixes it** (twice so far), and so does **switching the monitor's input to HDMI and back** (once), both without touching its power. After a reset it has started again in under a minute, after about 8 and 18 minutes, and after 21 to 36 minutes (one each). [OpenRGB](https://openrgb.org) was running through all of these; whether it plays a part is untested. The owner has also seen it with the menu's DisplayPort version at 1.1 and at 1.2.
 
 | Tried while hung | DDC/CI after |
 | --- | --- |
