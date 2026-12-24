@@ -99,19 +99,24 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 - The dispatcher at `bank03:A2BB` handles `01` (get), `03` (set), `07` (timing), `0C` (save), `F3` (capabilities) and the vendor commands `C3`, `C4`, `CB`, `CC`.
 - `4E` is in the capability string but not in that dispatcher, which ignores it.
 - The interrupt alone answers reads, and no power, menu or input flag was found that would make them fail on the bus.
-- The cause of the hang is not found. Candidates, none proven: the hardware that carries DisplayPort AUX to I2C getting stuck; the port's interrupt mask (`0xF093`) never being restored; the pending flag (`2Ah.4`) left set by the 1 s timeout (`bank03:AB07`), which would stop the idle cleanup.
+- The cause of the hang is not found. Candidates, none proven: the hardware that carries DisplayPort AUX to I2C getting stuck; port 3 wedging in the middle of a write; the port's interrupt mask (`0xF093`) never being restored.
+- The request-pending flag (`2Ah.4`) stays set after the 1 s timeout (`bank03:AB07`), and the main loop then waits 1 s for it twice on each pass, which would explain the menu lag. The flag alone does not explain the failing requests: the interrupt answers reads without looking at it, and any complete write would clear it.
 - Input switching was traced (`bank05:CAC2`) and found to write none of the port's registers, so what it resets is not known.
 
 ### A patch to try, once there is a way back
 
-Switching inputs clears the hang from inside the monitor, so firmware should be able to recover by itself. This patch is not tested, and it only helps if the hang is the request-pending flag (`2Ah.4`) staying set: the 1 s timeout at `bank03:AB07` leaves it set, and then the idle cleanup never runs. The patch clears the flag, switches the port off and on, and runs the cleanup.
+Switching inputs clears the hang from inside the monitor, so firmware should be able to recover by itself. The timeout path at `bank03:AB07` leaves the flag set and skips the idle cleanup that re-arms the port. This patch, run on that timeout, clears the flag, switches the three input ports off and on (mask `0x0E`, as the boot code does at `bank06:604E`) and runs the cleanup.
 
 | File offset | Old | New |
 | --- | --- | --- |
 | `0x3AB07` | `02 AB AD` | `02 BF 50` |
-| `0x3BF50` | `FF` (unused space) | `C2 54 7F 08 12 4C B3 7F 08 12 4D D9 12 AB BA 02 AB AD` |
+| `0x3BF50` | `FF` (unused space) | `C2 54 7F 0E 12 4C B3 7F 0E 12 4D D9 12 AB BA 02 AB AD` |
 
-The 16-bit sum becomes `0x2E7F`, before any version change. If the stuck part is instead the hardware between DisplayPort AUX and I2C, this does nothing. The menu does lag while hung, which is what a stuck flag predicts, though that does not prove it.
+The 16-bit sum becomes `0x2E8B`, before any version change.
+
+It is not tested, and that it fixes the hang is a hypothesis. It helps only if switching a port off and on frees what is stuck. If the hardware between DisplayPort AUX and I2C is stuck instead, the menu would stop lagging while DDC/CI stays dead, so judge it by DDC/CI reads. A port that wedges during a read leaves the flag clear, and then the patch never runs.
+
+A raw EDID read (address `0xA0`) while hung would help tell these apart: if it also fails, the AUX side is the likely culprit; if it works, the DDC/CI port is.
 
 ### Updating it
 
