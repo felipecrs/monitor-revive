@@ -30,7 +30,7 @@ No trigger has been found:
 - After a reset it has started again in 22 seconds, in under a minute, after about 8 and 18 minutes, and after 21 to 42 minutes.
 - It does not need Power Display, [OpenRGB](https://openrgb.org) (closed for the 22-second case), the screens switching off or PC sleep. `tools/ddc-watch.ps1` saw it start with the PC in use.
 - A full `tools/ddc-probe.ps1` run (reads and a capability request) came right before a hang twice, and caused none once.
-- The KVM is not needed: with it removed, it hung about 5 minutes after the last reconnect, while a probe with no pause between requests was running, and the EDID read failed the same way. The cables were rearranged at the same time, and which one went where is not certain.
+- The KVM is not needed: with it out of this monitor's path, it hung about 5 minutes after the last reconnect, while a probe with no pause between requests was running, and the EDID read failed the same way. The cables were rearranged at the same time, and which one went where is not certain.
 - The owner has seen it with the menu's DisplayPort version at 1.1 and at 1.2.
 
 Even when it works, some requests fail (measured through the KVM, not repeated without it). With no pause between requests, every second read failed at once with `0xC0262582`. With 50 ms pauses most reads pass, but some still fail (`0xC0262583`, `0xC0262589`, checksum `0xC026258B`), so a tool has to retry. Two reads about 6 s apart, each retried, have both failed on a monitor that then recovered by itself.
