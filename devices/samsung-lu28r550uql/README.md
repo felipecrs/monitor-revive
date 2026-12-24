@@ -12,7 +12,7 @@ Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change
 
 ### DDC/CI stops answering
 
-Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) after about 60 ms, and writes change nothing, although Windows reports them as sent. A raw EDID read fails too. The picture stays fine, and a second monitor on the same GPU keeps answering. The on-screen menu lags after each joystick press, and is quick again right after a replug (compared by the owner). Seen on 2026-12-24.
+Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) after about 60 ms, and writes change nothing, although Windows reports them as sent. A raw EDID read fails too. It does not recover by itself: one hang was still there after 25 minutes. The picture stays fine, and a second monitor on the same GPU keeps answering. The on-screen menu lags after each joystick press, and is quick again right after a replug (compared by the owner). Seen on 2026-12-24.
 
 | Tried while hung | DDC/CI after |
 | --- | --- |
@@ -117,6 +117,12 @@ The 16-bit sum becomes `0x2E8B`, before any version change.
 It is not tested, and that it fixes the hang is a hypothesis. It helps only if switching a port off and on frees what is stuck. If the hardware between DisplayPort AUX and I2C is stuck instead, the menu would stop lagging while DDC/CI stays dead, so judge it by DDC/CI reads. A port that wedges during a read leaves the flag clear, and then the patch never runs.
 
 A raw EDID read (address `0xA0`, the `edid` stage of `tools/flash-read`) works while the monitor is healthy and fails while it is hung (four tries in one hang, 2026-12-24). So more than the DDC/CI handler is down: I2C over DisplayPort as a whole. What is stuck is still open: the hardware that carries AUX to I2C, or port 3, if it serves the EDID too or holds up a line they share. The patch can only help in the second case.
+
+More from the code (2026-12-24, static reading, none of it tested):
+
+- The EDID is served by the DDC slave hardware from its own SRAM, not by the DisplayPort receiver (`19:70CB` loads it; registers `F087`, `F088`). So a stuck slave block would explain both reads failing. How AUX reaches that block was not found.
+- The patch's cleanup call also clears bit 0 of `0x952A`, which the DDC handler sets on every message and the timeout path leaves set. What the bit does is unknown.
+- No routine that resets only the AUX-to-I2C hardware was found. The routine at `bank02:8672` drops hot-plug and reruns the whole DisplayPort setup, apparently when the menu's DisplayPort version is changed. That can be tried on the monitor without flashing.
 
 ### Updating it
 
