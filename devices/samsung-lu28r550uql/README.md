@@ -12,7 +12,7 @@ Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change
 
 ### DDC/CI stops answering
 
-Seen on 2026-12-24. Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) after about 60 ms, while a second monitor on the same GPU answers. **Replugging the DisplayPort cable fixes it** (twice so far), and so does **switching the monitor's input to HDMI and back** (once), both without touching its power. After a reset it has started again in under a minute, after about 8 and 18 minutes, and after 21 to 36 minutes (one each). [OpenRGB](https://openrgb.org) was running through all of these; whether it plays a part is untested. The owner has also seen it with the menu's DisplayPort version at 1.1 and at 1.2.
+Seen on 2026-12-24. Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) after about 60 ms, while a second monitor on the same GPU answers. **Replugging the DisplayPort cable fixes it** (twice so far), and so does **switching the monitor's input to HDMI and back** (once), both without touching its power. After a reset it has started again in 22 seconds, in under a minute, after about 8 and 18 minutes, and after 21 to 36 minutes (one each). The 22 seconds was with [OpenRGB](https://openrgb.org), which ran during the others, closed, so it is not needed. The owner has also seen it with the menu's DisplayPort version at 1.1 and at 1.2.
 
 | Tried while hung | DDC/CI after |
 | --- | --- |
@@ -99,7 +99,18 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 - `4E` is in the capability string but not in that dispatcher, which ignores it.
 - The interrupt alone answers reads, and no power, menu or input flag was found that would make them fail on the bus.
 - The cause of the hang is not found. Candidates, none proven: the hardware that carries DisplayPort AUX to I2C getting stuck; the port's interrupt mask (`0xF093`) never being restored; the pending flag (`2Ah.4`) left set by the 1 s timeout (`bank03:AB07`), which would stop the idle cleanup.
-- Changing file offset `0x3ABBD` from `3B 4F` to `4D D9` would make the idle cleanup redo the whole port setup (sum becomes `0x3A14`). It was meant for a hang where writes still work, which is not what was seen, so it is parked.
+- Input switching was traced (`bank05:CAC2`) and found to write none of the port's registers, so what it resets is not known.
+
+### A patch to try, once there is a way back
+
+Not tested, and it only helps if the hang is the request-pending flag (`2Ah.4`) staying set: the 1 s timeout at `bank03:AB07` leaves it set, and then the idle cleanup never runs. The patch clears the flag, switches the port off and on, and runs the cleanup.
+
+| File offset | Old | New |
+| --- | --- | --- |
+| `0x3AB07` | `02 AB AD` | `02 BF 50` |
+| `0x3BF50` | `FF` (unused space) | `C2 54 7F 08 12 4C B3 7F 08 12 4D D9 12 AB BA 02 AB AD` |
+
+The 16-bit sum becomes `0x2E7F`, before any version change. If the stuck part is instead the hardware between DisplayPort AUX and I2C, this does nothing. While hung, a menu that lags a second or two on each press would point to the flag.
 
 ### Updating it
 
