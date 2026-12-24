@@ -20,7 +20,7 @@ Seen on 2026-12-24. Every VCP read fails with `0xC0262583` (error receiving data
 | Restart the graphics driver (Win+Ctrl+Shift+B) | still failing |
 | Replug the DisplayPort cable | working again |
 
-Power Display had "maximum compatibility mode" on, had cached reads of brightness, contrast and volume from this monitor, and had no capability string for it. Whether it starts the hang is unknown.
+Power Display had "maximum compatibility mode" on, had cached reads of brightness, contrast and volume from this monitor, and had no capability string for it. Whether it starts the hang is unknown. It has been off since 2026-12-24 to find out: if the hang returns without it, something else starts it.
 
 Even when it works, some requests fail. Right after the replug, with no pause between requests, every second read failed at once with `0xC0262582`. With 50 ms pauses most reads pass, but some still fail (`0xC0262583`, `0xC0262589`, checksum `0xC026258B`), so a tool has to retry.
 
