@@ -19,13 +19,14 @@ Seen on 2026-12-24. Every VCP read fails with `0xC0262583` (error receiving data
 | Turn off Power Display (PowerToys) | still failing |
 | Restart the graphics driver (Win+Ctrl+Shift+B) | still failing |
 | Switch the screens off for 30 s and wake them (`tools/screens-off.ps1`) | still failing |
+| Disable and re-enable this monitor's output (`DisplaySwitch.exe /external`, then `/extend`) | still failing |
 | Replug the DisplayPort cable | working again |
 
 It does not need [Power Display](https://learn.microsoft.com/windows/powertoys/power-display) to start: with it off, DDC/CI answered at 17:36 and was hung again by 17:51 (2026-12-24). Screens switching off and PC sleep are not needed either: `tools/ddc-watch.ps1` saw it start between 18:11 and 18:15 with the PC in use, after no sleep and no screen timeout. One read at 18:10 also failed and the next, a minute later, passed. Switching the screens off for 30 s while it worked did not bring the hang back (one try).
 
 A brightness write sent while it was hung reported success to Windows, but the monitor still read 50 after the replug, so it was probably never processed.
 
-Next time it hangs, before replugging: see whether the on-screen menu is sluggish, and try switching the refresh rate or disabling the monitor in Windows (both untried).
+Next time it hangs, before replugging: see whether the on-screen menu is sluggish, try another refresh rate, and switch the monitor's input away and back with the joystick (all untried).
 
 Even when it works, some requests fail. Right after the replug, with no pause between requests, every second read failed at once with `0xC0262582`. With 50 ms pauses most reads pass, but some still fail (`0xC0262583`, `0xC0262589`, checksum `0xC026258B`), so a tool has to retry.
 
