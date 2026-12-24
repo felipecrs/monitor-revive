@@ -1,0 +1,10 @@
+[package]
+name = "flash-read"
+description = "Read a monitor's SPI flash through its video cable (Novatek ISP over I2C), read-only"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Standard library only, on purpose: nothing is downloaded.
+[dependencies]
