@@ -109,24 +109,30 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 
 ### A patch to try, once there is a way back
 
-Switching inputs clears the hang from inside the monitor, so firmware should be able to recover by itself. The timeout path at `bank03:AB07` leaves the flag set and skips the idle cleanup that re-arms the port. This patch, run on that timeout, clears the flag, switches the three input ports off and on (mask `0x0E`, as the boot code does at `bank06:604E`) and runs the cleanup.
+**Not tested, and not safe to flash yet.** Replugging, switching inputs and changing the menu's DisplayPort version all clear the hang, so the firmware should be able to do one of those by itself. The menu item "DisplayPort Ver." runs `bank02:85EE`, which drops hot-plug and reruns the DisplayPort setup. This patch calls it from the DDC timeout at `bank03:AB07`, after 10 timeouts in a row on port 3 with the receiver on and the monitor not in standby, then not again until a DisplayPort request completes. HDMI never triggers it.
 
 | File offset | Old | New |
 | --- | --- | --- |
 | `0x3AB07` | `02 AB AD` | `02 BF 50` |
-| `0x3BF50` | `FF` (unused space) | `C2 54 7F 0E 12 4C B3 7F 0E 12 4D D9 12 AB BA 02 AB AD` |
+| `0x3AB6D` | `C2 54 78 60` | `12 BF 83 00` |
+| `0x3BF50` | `FF` (66 bytes, unused space) | the block below |
 
-The 16-bit sum becomes `0x2E8B`, before any version change.
+```
+78 65 B6 03 2B 90 F0 2D E0 30 E7 24 90 D5 70 E0 54 0F 70 1C 90 AF F8 E0 B4 0A 00 50 13 04 F0 B4 0A 0E
+C2 54 12 4A F1 7D F4 7C 01 7F 03 12 3A FB 02 AB AD
+78 65 B6 03 05 90 AF F8 E4 F0 C2 54 78 60 22
+```
 
-It is not tested, and that it fixes the hang is a hypothesis. It helps only if switching a port off and on frees what is stuck. If the hardware between DisplayPort AUX and I2C is stuck instead, the menu would stop lagging while DDC/CI stays dead, so judge it by DDC/CI reads. A port that wedges during a read leaves the flag clear, and then the patch never runs.
+The 16-bit sum becomes `0x1526`, before any version change. Checked against the stock file and emulated (2026-12-24), with the part that loads the EDID left out. Unknown:
 
-A raw EDID read (address `0xA0`, the `edid` stage of `tools/flash-read`) works while the monitor is healthy and fails while it is hung (four tries in one hang, 2026-12-24). So more than the DDC/CI handler is down: I2C over DisplayPort as a whole. What is stuck is still open: the hardware that carries AUX to I2C, or port 3, if it serves the EDID too or holds up a line they share. The patch can only help in the second case.
+- Whether this reset clears the hang: that changing the version does is the owner's report, not probed. To check without flashing, probe while hung, change the version, and probe again.
+- Whether port 3 is DisplayPort. If not, the patch never runs when it should.
+- Whether XDATA `0xAFF8`, used to count, is really free.
+- How long the screen stays black, and how Windows takes it.
 
-More from the code (2026-12-24, static reading, none of it tested):
+The new code runs only after DDC/CI traffic, not at boot. So a logic bug in it should stay silent with the video cables unplugged, leaving the menu and the USB update to undo it. Whether those work with no input is untested.
 
-- The EDID is served by the DDC slave hardware from its own SRAM, not by the DisplayPort receiver (`19:70CB` loads it; registers `F087`, `F088`). So a stuck slave block would explain both reads failing. How AUX reaches that block was not found.
-- The patch's cleanup call also clears bit 0 of `0x952A`, which the DDC handler sets on every message and the timeout path leaves set. What the bit does is unknown.
-- No routine that resets only the AUX-to-I2C hardware was found. The routine at `bank02:8672` drops hot-plug and reruns the whole DisplayPort setup, apparently when the menu's DisplayPort version is changed. Since changing the version clears the hang, that routine is the reset a better patch should copy.
+A raw EDID read (address `0xA0`, the `edid` stage of `tools/flash-read`) works while the monitor is healthy and fails while it is hung (2026-12-24), so more than the DDC/CI handler is down. The EDID is served by the DDC slave hardware from its own SRAM, not by the DisplayPort receiver (static reading: `19:70CB` loads it; registers `F087`, `F088`). Whether the stuck part is that hardware or what carries AUX to it is still open.
 
 ### Updating it
 
