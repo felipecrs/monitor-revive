@@ -4,7 +4,7 @@ Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change
 
 ## Monitor
 
-- EDID `SAM1015`, name `LU28R55`, made week 16/2023. [Power Display](https://learn.microsoft.com/windows/powertoys/power-display) has also listed it as `SAM1016` (2026-12-08); why the ID differs is unknown.
+- EDID `SAM1015`, name `LU28R55`, made week 16/2023. That is with the menu's DisplayPort version at 1.1; at 1.2 it reports `SAM1016` (2026-12-24).
 - Ports: HDMI 1, HDMI 2, DisplayPort, SERVICE (USB, for updates), 19 V DC ([manual](https://downloadcenter.samsung.com/content/UM/202004/20200424093114575/BN46-01082A-Eng.pdf), p. 13).
 - Tested from Windows 11, GeForce RTX 3060 Ti, driver 32.0.16.2147, over DisplayPort.
 
@@ -12,15 +12,20 @@ Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change
 
 ### DDC/CI stops answering
 
-Seen on 2026-12-24. Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) after about 60 ms, while a second monitor on the same GPU answers. **Replugging the DisplayPort cable fixes it**, without touching the monitor's power. How long it takes to start is unknown. The owner has also seen it with the menu's DisplayPort version at 1.1 and at 1.2.
+Seen on 2026-12-24. Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) after about 60 ms, while a second monitor on the same GPU answers. **Replugging the DisplayPort cable fixes it** (twice so far), without touching the monitor's power. How long it takes to start is unknown. The owner has also seen it with the menu's DisplayPort version at 1.1 and at 1.2.
 
-| Tried, in order | DDC/CI after |
+| Tried while hung | DDC/CI after |
 | --- | --- |
 | Turn off Power Display (PowerToys) | still failing |
 | Restart the graphics driver (Win+Ctrl+Shift+B) | still failing |
+| Switch the screens off for 30 s and wake them (`tools/screens-off.ps1`) | still failing |
 | Replug the DisplayPort cable | working again |
 
-Power Display had "maximum compatibility mode" on, had cached reads of brightness, contrast and volume from this monitor, and had no capability string for it. Whether it starts the hang is unknown. It has been off since 2026-12-24 to find out: if the hang returns without it, something else starts it.
+It does not need [Power Display](https://learn.microsoft.com/windows/powertoys/power-display) to start: with it off, DDC/CI answered at 17:36 and was hung again by 17:51 (2026-12-24). The owner suspects the screens switching off (Windows turns them off after 5 minutes idle here), which would fit that gap. Switching them off for 30 s while it worked did not bring the hang back (one try); a longer time off and PC sleep are untried.
+
+A brightness write sent while it was hung reported success to Windows, but the monitor still read 50 after the replug, so it was probably never processed.
+
+Next time it hangs, before replugging: see whether the on-screen menu is sluggish, and try switching the refresh rate or disabling the monitor in Windows (both untried).
 
 Even when it works, some requests fail. Right after the replug, with no pause between requests, every second read failed at once with `0xC0262582`. With 50 ms pauses most reads pass, but some still fail (`0xC0262583`, `0xC0262589`, checksum `0xC026258B`), so a tool has to retry.
 
@@ -36,7 +41,7 @@ Even when it works, some requests fail. Right after the replug, with no pause be
 
 ### Slow to show a picture again
 
-After the graphics driver restart the screen stayed black for a long time before coming back (2026-12-24, not timed).
+While DDC/CI was hung, this monitor also stayed black long after the second one, both after a graphics driver restart and after the screens were switched off and on. When it was working, the same off and on brought both back together (2026-12-24, not timed).
 
 ## Firmware
 
@@ -49,7 +54,7 @@ After the graphics driver restart the screen stayed black for a long time before
 
 Checked on 2026-12-24:
 
-- The 16-bit sum of all bytes is `0x3978`, the number in the file name. Whether the updater also checks a signature is unknown.
+- The 16-bit sum of all bytes is `0x3978`, the number in the file name. The updater checks it (see [Updating it](#updating-it)).
 - Not encrypted or compressed (highest entropy of any 64 KiB block: 7.04).
 - 8051 code. All 32 blocks of 64 KiB start with the reset vector `02 01 1F`, and some strings repeat in every block, which suggests banked code with a common area.
 
@@ -86,20 +91,36 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 
 ### DDC/CI in the firmware
 
-- Six identical I2C slave port handlers in the interrupt routines (registers at XDATA `0xF04x`, `0xF08x`, `0xF09x`, `0xF0Ax`, `0xF0Bx`, `0xF01x`). The setup code enables three of them, matching the three inputs. Which one is DisplayPort is unknown.
+- Six identical I2C slave port handlers in the interrupt routines (registers at XDATA `0xF04x`, `0xF08x`, `0xF09x`, `0xF0Ax`, `0xF0Bx`, `0xF01x`). The setup code enables three of them, matching the three inputs. DisplayPort is probably port 3 (`CODE:1000`, registers `0xF091` to `0xF098`).
 - A request is received into XDATA `0xACF5` and the reply sent from `0xACA5`. The main loop waits for it, with a 1 s timeout, at `bank03:AAD3`.
 - The dispatcher at `bank03:A2BB` handles `01` (get), `03` (set), `07` (timing), `0C` (save), `F3` (capabilities) and the vendor commands `C3`, `C4`, `CB`, `CC`.
 - `4E` is in the capability string but not in that dispatcher, which ignores it.
-- The cause of the hang is not found.
+- The interrupt alone answers reads, and no power, menu or input flag was found that would make them fail on the bus.
+- The cause of the hang is not found. Candidates, none proven: the hardware that carries DisplayPort AUX to I2C getting stuck; the port's interrupt mask (`0xF093`) never being restored; the pending flag (`2Ah.4`) left set by the 1 s timeout (`bank03:AB07`), which would stop the idle cleanup.
+- Changing file offset `0x3ABBD` from `3B 4F` to `4D D9` would make the idle cleanup redo the whole port setup (sum becomes `0x3A14`). It was meant for a hang where writes still work, which is not what was seen, so it is parked.
 
 ### Updating it
 
 From the manual (p. 13): put the `.bin` alone in the root of a FAT32 USB stick, plug it into SERVICE, and with the screen on press the joystick, then hold it down about 5 s and choose Yes. The manual says an interrupted update returns to the previous version. The joystick can do this; a way to start it from the PC would be a bonus.
 
-In the decompiled code (not tested):
+In the decompiled code (2026-12-24, none of it tested):
 
-- The updater is `bank09:0176`. It checks the file name's model and `.bin` extension, and refuses a version that isn't newer than the installed one (`version mismatch`), unless the version is `0000.0`. No signature check was seen there; one elsewhere isn't ruled out.
-- It is started from a table of menu functions at `bank04:5A0B`. No DDC/CI command that starts it has been found.
+- The updater is `bank09:0176`, started from a menu table at `bank04:5A0B`. No DDC/CI command that starts it has been found.
+- The file must be named `M-R5528UGDA-<version>[<sum>].bin`: a version newer than the installed one or `0000.0`, and the 16-bit sum of the file. No signature or per-bank check was seen, and the flash isn't read back.
+- A coprocessor does the flashing with its own program (`bank20:5931`). The code expects two 2 MiB SPI flash chips and writes the one it isn't running from. If the sum matches, it switches over: the boot code (`CODE:011F`) uses chip 2 when `DUALFW` is at `0xEFF0` of chip 1.
+- **A bad image with a correct sum boots every time.** The boot code has no check and no fallback.
+- If the board has only one chip, the update erases it, and a power cut then bricks the monitor.
+- Writing chip 1 never erases `0x0200` to `0x0FFF` (zeros in the stock file), so code put there is silently lost.
+- Accepted chips (table at `CODE:1542`): `C2 20 15` (MX25L16), `EF 40 15` (W25Q16), `1C 70 15` (EN25QH16), `A1 40 15` (FM25Q16).
+
+### Before any flash
+
+1. Open the monitor and confirm there are two flash chips.
+2. Read both with a 3.3 V programmer and keep the dumps in `vendor/`.
+3. To rescue a bad flash: erase the 4 KiB at `0xE000` of chip 1 to boot chip 1, write `DUALFW` at `0xEFF0` to boot chip 2, or write a dump back.
+
+No patched or renamed file goes on the monitor before this. The coprocessor reaches the flash through an I2C programming mode; if DisplayPort or HDMI reaches it too, recovery might not need opening the monitor. That is untested, and trying it sends traffic that probably stops the monitor's CPU.
+
 ## Leads
 
 - [samsung-c34j791-firmware-mod](https://github.com/Clemens2002/samsung-c34j791-firmware-mod): a Samsung MStar 8051 monitor with the same file name and checksum scheme, patched and flashed by USB.
@@ -107,4 +128,4 @@ In the decompiled code (not tested):
 - [monitor-switch findings](https://github.com/DimpiM/monitor-switch/blob/main/docs/hardware-findings.md): a Samsung "FALCON" Novatek whose DDC/CI wedges when it shows an input with no signal, and recovers on a link reset.
 - [asus-pg42uq-firmware-re](https://github.com/schlarpc/asus-pg42uq-firmware-re), [mpg-341cqpx-qd-oled-re](https://github.com/SergeyZh/mpg-341cqpx-qd-oled-re): newer Novatek NT685xx.
 - [Monitorian 112](https://github.com/emoacht/Monitorian/issues/112) and [304](https://github.com/emoacht/Monitorian/issues/304): an LU28R55 not responding over DisplayPort; in 304 restarting the app a few times got it back. [PowerToys 52785](https://github.com/microsoft/PowerToys/issues/52785): Power Display's DDC/CI probing can freeze Windows.
-- No datasheet for the chip and no in-system programming protocol for it has been found. If an SPI flash programmer is needed for recovery, note that many [CH341A boards put 5 V on the data lines](https://www.flashrom.org/supported_hw/supported_prog/ch341ab.html).
+- No datasheet for the chip has been found. When using an SPI flash programmer, note that many [CH341A boards put 5 V on the data lines](https://www.flashrom.org/supported_hw/supported_prog/ch341ab.html).
