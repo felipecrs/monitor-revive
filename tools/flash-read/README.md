@@ -2,7 +2,7 @@
 
 Reads a monitor's SPI flash through its video cable, using the I2C programming (ISP) mode that the Novatek scaler's own coprocessor uses to update it. It can only read the flash.
 
-**Not tried on any monitor yet** (2026-12-24). It is built from the firmware's 8051 listing and tested against a simulation made from the same reading. Trying it sends unknown traffic to the monitor and probably stops its CPU: ask first.
+**Only the `edid` stage has been run on a monitor** (2026-12-24, over DisplayPort from Windows). The ISP stages are built from the firmware's 8051 listing and tested against a simulation made from the same reading. Trying them sends unknown traffic to the monitor and probably stops its CPU: ask first.
 
 ```powershell
 cargo build --release --manifest-path tools/flash-read/Cargo.toml

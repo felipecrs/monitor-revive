@@ -85,7 +85,7 @@ fn check_monitor(bus: &mut dyn Bus, dev: &Device) -> Result<(), String> {
     let mut edid = [0; 12];
     bus.transfer(0xA0, &[0], &mut edid)?;
     if edid[..8] != [0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0] {
-        return Err(format!("no EDID on this bus: {}", hex(&edid)));
+        return Err("no EDID on this bus: the header does not match".into());
     }
     let vendor = u16::from_be_bytes([edid[8], edid[9]]);
     let letters: String = [10, 5, 0]

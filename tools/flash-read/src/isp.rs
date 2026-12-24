@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 pub trait Bus {
-    /// One transaction with the 8-bit write address `addr`: write `write`, then read into `read`
-    /// after a repeated START, then STOP. Either may be empty, not both.
+    /// With the 8-bit write address `addr`: write `write`, then read into `read`. Either may be
+    /// empty, not both. Linux joins them with a repeated START, NVAPI puts a STOP between.
     fn transfer(&mut self, addr: u8, write: &[u8], read: &mut [u8]) -> Result<(), String>;
     /// START then STOP with no address byte. `Ok(false)`: this bus cannot do that.
     fn start_stop(&mut self) -> Result<bool, String>;

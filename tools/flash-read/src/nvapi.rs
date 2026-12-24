@@ -128,7 +128,7 @@ impl NvapiBus {
         format!("{} ({status})", String::from_utf8_lossy(&text[..end]))
     }
 
-    fn call(&self, function: I2cFn, address: u8, register: &mut [u8], data: &mut [u8]) -> i32 {
+    fn call(&self, function: I2cFn, address: u8, data: &mut [u8]) -> i32 {
         // Address-only writes have no data, but the driver still wants a pointer.
         let mut nothing = 0u8;
         let mut info = I2cInfo {
@@ -136,12 +136,8 @@ impl NvapiBus {
             display_mask: self.mask,
             is_ddc_port: 1,
             dev_address: address,
-            reg_address: if register.is_empty() {
-                null_mut()
-            } else {
-                register.as_mut_ptr()
-            },
-            reg_address_size: register.len() as u32,
+            reg_address: null_mut(),
+            reg_address_size: 0,
             data: if data.is_empty() {
                 &mut nothing
             } else {
@@ -161,13 +157,17 @@ impl NvapiBus {
 impl Bus for NvapiBus {
     fn transfer(&mut self, addr: u8, write: &[u8], read: &mut [u8]) -> Result<(), String> {
         let mut write = write.to_vec();
-        let status = match (write.is_empty(), read.is_empty()) {
-            (_, true) => self.call(self.write, addr, &mut [], &mut write),
+        // A write and then a plain read, with a STOP between. NVAPI's read with a register address
+        // did not send it over DisplayPort: the data came from wherever the last read stopped
+        // (2026-12-24, one monitor).
+        let mut status = 0;
+        if !write.is_empty() || read.is_empty() {
+            status = self.call(self.write, addr, &mut write);
+        }
+        if status == 0 && !read.is_empty() {
             // A plain read takes the read address, as in NVIDIA's i2c sample.
-            (true, false) => self.call(self.read, addr | 1, &mut [], read),
-            // Write, repeated START, read.
-            (false, false) => self.call(self.read, addr, &mut write, read),
-        };
+            status = self.call(self.read, addr | 1, read);
+        }
         match status {
             0 => Ok(()),
             s => Err(format!("I2C at {addr:02X}: {}", self.describe(s))),
@@ -181,7 +181,7 @@ impl Bus for NvapiBus {
     fn address_chain(&mut self, addrs: &[u8]) -> Result<String, String> {
         let mut report = Vec::new();
         for &addr in addrs {
-            match self.call(self.write, addr, &mut [], &mut []) {
+            match self.call(self.write, addr, &mut []) {
                 INVALID_ARGUMENT => {
                     return Err(format!(
                         "NVAPI refused an address with no data ({addr:02X})"
