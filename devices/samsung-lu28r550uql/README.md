@@ -12,7 +12,7 @@ Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change
 
 ### DDC/CI stops answering
 
-Seen on 2026-12-24. Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) after about 60 ms, while a second monitor on the same GPU answers. **Replugging the DisplayPort cable fixes it** (twice so far), without touching the monitor's power. How long it takes to start is unknown. The owner has also seen it with the menu's DisplayPort version at 1.1 and at 1.2.
+Seen on 2026-12-24. Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) after about 60 ms, while a second monitor on the same GPU answers. **Replugging the DisplayPort cable fixes it** (twice so far), and so does **switching the monitor's input to HDMI and back** (once), both without touching its power. How long it takes to start is unknown. The owner has also seen it with the menu's DisplayPort version at 1.1 and at 1.2.
 
 | Tried while hung | DDC/CI after |
 | --- | --- |
@@ -21,12 +21,13 @@ Seen on 2026-12-24. Every VCP read fails with `0xC0262583` (error receiving data
 | Switch the screens off for 30 s and wake them (`tools/screens-off.ps1`) | still failing |
 | Disable and re-enable this monitor's output (`DisplaySwitch.exe /external`, then `/extend`) | still failing |
 | Replug the DisplayPort cable | working again |
+| Switch the input to HDMI and back with the joystick | working again, then hung within 36 s |
 
 It does not need [Power Display](https://learn.microsoft.com/windows/powertoys/power-display) to start: with it off, DDC/CI answered at 17:36 and was hung again by 17:51 (2026-12-24). Screens switching off and PC sleep are not needed either: `tools/ddc-watch.ps1` saw it start between 18:11 and 18:15 with the PC in use, after no sleep and no screen timeout. One read at 18:10 also failed and the next, a minute later, passed. Switching the screens off for 30 s while it worked did not bring the hang back (one try).
 
-A brightness write sent while it was hung reported success to Windows, but the monitor still read 50 after the replug, so it was probably never processed.
+Writes are lost too: brightness writes sent while it was hung reported success to Windows and changed nothing on screen (watched by the owner).
 
-Next time it hangs, before replugging: see whether the on-screen menu is sluggish, try another refresh rate, and switch the monitor's input away and back with the joystick (all untried).
+After the input switch brought it back at 18:22:16, one full `tools/ddc-probe.ps1` (six reads and a capability request) ran, and by 18:22:52 it was hung again. Whether the probe triggered it is being tested. That the monitor clears it by itself on an input switch means firmware can recover from it, which is what a patch should do.
 
 Even when it works, some requests fail. Right after the replug, with no pause between requests, every second read failed at once with `0xC0262582`. With 50 ms pauses most reads pass, but some still fail (`0xC0262583`, `0xC0262589`, checksum `0xC026258B`), so a tool has to retry.
 
@@ -42,7 +43,7 @@ Even when it works, some requests fail. Right after the replug, with no pause be
 
 ### Slow to show a picture again
 
-While DDC/CI was hung, this monitor also stayed black long after the second one, both after a graphics driver restart and after the screens were switched off and on. When it was working, the same off and on brought both back together (2026-12-24, not timed).
+While DDC/CI was hung, this monitor also stayed black long after the second one, after a graphics driver restart, after the screens were switched off and on, and after its output was disabled and re-enabled. When it was working, the same off and on brought both back together (2026-12-24, not timed).
 
 ## Firmware
 

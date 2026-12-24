@@ -12,3 +12,4 @@ Every point where the work stopped and waited for someone's hands, and how a too
 | 6 | Flash approval | The user says yes to each flash | an explicit yes in chat | |
 | 7 | Screens-off test | Nothing, but every screen goes black: say so and wait for a yes first | the probe that `tools/screens-off.ps1` runs after waking | The second screen went black without warning (2026-12-24) |
 | 8 | Back up the flash, needed before any flash | Open the monitor, read the flash chips with a 3.3 V programmer | two identical reads of each chip in `vendor/` | Not done yet |
+| 9 | Clear a hang without touching cables | Joystick: input to HDMI, then back to DisplayPort | the "last arrival date" moves, then the probe reads | With nothing on HDMI the screen stays black and the way back is hard to find (2026-12-24) |
