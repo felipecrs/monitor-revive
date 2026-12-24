@@ -33,7 +33,7 @@ tools/                      scripts and tools
 pwsh -File tools/ddc-probe.ps1
 ```
 
-`tools/ddc-set.ps1` writes one value, and `tools/screens-off.ps1` turns every screen off and on to reproduce faults.
+`tools/ddc-set.ps1` reads or writes one value, `tools/ddc-watch.ps1` notes when a monitor stops answering, and `tools/screens-off.ps1` turns every screen off and on to reproduce faults.
 
 `tools/ghidra/` decompiles banked 8051 firmware with [Ghidra](https://github.com/NationalSecurityAgency/ghidra).
 

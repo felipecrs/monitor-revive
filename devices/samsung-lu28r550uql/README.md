@@ -119,7 +119,7 @@ In the decompiled code (2026-12-24, none of it tested):
 2. Read both with a 3.3 V programmer and keep the dumps in `vendor/`.
 3. To rescue a bad flash: erase the 4 KiB at `0xE000` of chip 1 to boot chip 1, write `DUALFW` at `0xEFF0` to boot chip 2, or write a dump back.
 
-No patched or renamed file goes on the monitor before this. The coprocessor reaches the flash through an I2C programming mode; if DisplayPort or HDMI reaches it too, recovery might not need opening the monitor. That is untested, and trying it sends traffic that probably stops the monitor's CPU.
+No patched or renamed file goes on the monitor before this. The coprocessor reaches the flash through an I2C programming mode: it starts the bus with the bytes `04`, `34`, `06`, `36` in turn, twice (`cop:75FE`, an offset in its program), then sends commands to `0x6E`, one of which passes raw SPI through (`cop:662A`). If DisplayPort or HDMI reaches that mode too, the flash could be read and rescued without opening the monitor. That is untested, no public tool for it was found (GitHub and web search, 2026-12-24), and trying it probably stops the monitor's CPU until it is reset.
 
 ## Leads
 
