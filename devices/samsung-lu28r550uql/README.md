@@ -12,7 +12,7 @@ Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change
 
 ### DDC/CI stops answering
 
-Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) after about 60 ms, and writes change nothing, although Windows reports them as sent. The picture stays fine, and a second monitor on the same GPU keeps answering. The on-screen menu lags after each joystick press, and is quick again right after a replug (compared by the owner). Seen on 2026-12-24.
+Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) after about 60 ms, and writes change nothing, although Windows reports them as sent. A raw EDID read fails too. The picture stays fine, and a second monitor on the same GPU keeps answering. The on-screen menu lags after each joystick press, and is quick again right after a replug (compared by the owner). Seen on 2026-12-24.
 
 | Tried while hung | DDC/CI after |
 | --- | --- |
@@ -25,7 +25,7 @@ Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) aft
 
 No trigger has been found:
 
-- After a reset it has started again in 22 seconds, in under a minute, after about 8 and 18 minutes, and after 21 to 36 minutes.
+- After a reset it has started again in 22 seconds, in under a minute, after about 8 and 18 minutes, and after 21 to 42 minutes.
 - It does not need Power Display, [OpenRGB](https://openrgb.org) (closed for the 22-second case), the screens switching off or PC sleep. `tools/ddc-watch.ps1` saw it start with the PC in use.
 - A full `tools/ddc-probe.ps1` run (reads and a capability request) came seconds before one hang, and caused none on the next try.
 - The owner has seen it with the menu's DisplayPort version at 1.1 and at 1.2.
@@ -116,7 +116,7 @@ The 16-bit sum becomes `0x2E8B`, before any version change.
 
 It is not tested, and that it fixes the hang is a hypothesis. It helps only if switching a port off and on frees what is stuck. If the hardware between DisplayPort AUX and I2C is stuck instead, the menu would stop lagging while DDC/CI stays dead, so judge it by DDC/CI reads. A port that wedges during a read leaves the flag clear, and then the patch never runs.
 
-A raw EDID read (address `0xA0`) while hung would help tell these apart: if it also fails, the AUX side is the likely culprit; if it works, the DDC/CI port is. `tools/flash-read`'s `edid` stage does that read, and it works from Windows while the monitor is healthy (2026-12-24); it has not been tried while hung.
+A raw EDID read (address `0xA0`, the `edid` stage of `tools/flash-read`) works while the monitor is healthy and fails while it is hung (four tries in one hang, 2026-12-24). So more than the DDC/CI handler is down: I2C over DisplayPort as a whole. What is stuck is still open: the hardware that carries AUX to I2C, or port 3, if it serves the EDID too or holds up a line they share. The patch can only help in the second case.
 
 ### Updating it
 
