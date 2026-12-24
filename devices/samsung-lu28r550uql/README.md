@@ -1,6 +1,6 @@
 # Samsung UR55 28" 4K (LU28R550UQLMZD, Brazil)
 
-Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change brightness, and its only button (a joystick) is stuck.
+Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change brightness. Its only button is a joystick, worn but working.
 
 ## Monitor
 
@@ -94,17 +94,12 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 
 ### Updating it
 
-From the manual (p. 13): put the `.bin` alone in the root of a FAT32 USB stick, plug it into SERVICE, and with the screen on press the joystick, then hold it down about 5 s and choose Yes. The manual says an interrupted update returns to the previous version. This needs the stuck button, so another way to start it is wanted.
+From the manual (p. 13): put the `.bin` alone in the root of a FAT32 USB stick, plug it into SERVICE, and with the screen on press the joystick, then hold it down about 5 s and choose Yes. The manual says an interrupted update returns to the previous version. The joystick can do this; a way to start it from the PC would be a bonus.
 
 In the decompiled code (not tested):
 
 - The updater is `bank09:0176`. It checks the file name's model and `.bin` extension, and refuses a version that isn't newer than the installed one (`version mismatch`), unless the version is `0000.0`. No signature check was seen there; one elsewhere isn't ruled out.
 - It is started from a table of menu functions at `bank04:5A0B`. No DDC/CI command that starts it has been found.
-
-## Buttons
-
-The joystick is on its own small board. Samsung part `BN96-42664` turns up as a jog button board; **whether it fits this model is unconfirmed**.
-
 ## Leads
 
 - [samsung-c34j791-firmware-mod](https://github.com/Clemens2002/samsung-c34j791-firmware-mod): a Samsung MStar 8051 monitor with the same file name and checksum scheme, patched and flashed by USB.
