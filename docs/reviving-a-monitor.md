@@ -8,5 +8,5 @@
    4. unplug the monitor's power for 10 s.
 3. Get the vendor's firmware into the device's `vendor/` folder. Record the URL, sha256 and size.
 4. Triage it: encrypted or compressed (entropy), which CPU (reset vectors), version strings, checksum.
-5. Decompile it with [Ghidra](https://github.com/NationalSecurityAgency/ghidra).
+5. Decompile it with [Ghidra](https://github.com/NationalSecurityAgency/ghidra). For banked 8051 firmware, `tools/ghidra/decompile.ps1` sets up one overlay per bank.
 6. Before any flash, test a way to recover a monitor that no longer starts.

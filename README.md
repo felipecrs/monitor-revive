@@ -33,6 +33,8 @@ tools/                      scripts and tools
 pwsh -File tools/ddc-probe.ps1
 ```
 
+`tools/ghidra/` decompiles banked 8051 firmware with [Ghidra](https://github.com/NationalSecurityAgency/ghidra).
+
 Agents working here: read [AGENTS.md](AGENTS.md).
 
 ## License

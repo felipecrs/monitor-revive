@@ -72,9 +72,38 @@ vcp(02 04 05 06 08 0B 0C 0E 10 12 14(01 04 05 06 07 08 0A 0B) 16 18 1A 1E 20 30 
 
 So brightness (`10`), contrast (`12`), colour, input (`60`), volume (`62`), power (`D6`) and factory reset (`04`) are advertised. The running monitor returns the second string (`0x35B72`).
 
+### Code layout
+
+Addresses are `bank:offset`, a bank being 64 KiB of the file. Read from the [Ghidra](https://github.com/NationalSecurityAgency/ghidra) output on 2026-12-24, none of it tested on the monitor.
+
+- [Keil code banking](https://www.keil.com/support/docs/1059.htm): P1 bits 0 to 4 select the bank. The 32 switch routines start at `0x325E`, and 1088 stubs (`MOV DPTR,#target; LJMP switch`) make the calls between banks.
+- Keil's `switch` helper is at `0xFC48`.
+- Decompile it all with `tools/ghidra/decompile.ps1` (about a minute, Ghidra and Java 21 from [mise](https://mise.jdx.dev)). In the C, a call shown as `func_0x1234` from a bank is that bank's `1234` unless the address is in the common area.
+
+```powershell
+pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/vendor/M-R5528UGDA-1007.1[3978].Bin'
+```
+
+### DDC/CI in the firmware
+
+- Six identical I2C slave port handlers in the interrupt routines (registers at XDATA `0xF04x`, `0xF08x`, `0xF09x`, `0xF0Ax`, `0xF0Bx`, `0xF01x`). The setup code enables three of them, matching the three inputs. Which one is DisplayPort is unknown.
+- A request is received into XDATA `0xACF5` and the reply sent from `0xACA5`. The main loop waits for it, with a 1 s timeout, at `bank03:AAD3`.
+- The dispatcher at `bank03:A2BB` handles `01` (get), `03` (set), `07` (timing), `0C` (save), `F3` (capabilities) and the vendor commands `C3`, `C4`, `CB`, `CC`.
+- `4E` is in the capability string but not in that dispatcher, which ignores it.
+- The cause of the hang is not found.
+
 ### Updating it
 
 From the manual (p. 13): put the `.bin` alone in the root of a FAT32 USB stick, plug it into SERVICE, and with the screen on press the joystick, then hold it down about 5 s and choose Yes. The manual says an interrupted update returns to the previous version. This needs the stuck button, so another way to start it is wanted.
+
+In the decompiled code (not tested):
+
+- The updater is `bank09:0176`. It checks the file name's model and `.bin` extension, and refuses a version that isn't newer than the installed one (`version mismatch`), unless the version is `0000.0`. No signature check was seen there; one elsewhere isn't ruled out.
+- It is started from a table of menu functions at `bank04:5A0B`. No DDC/CI command that starts it has been found.
+
+## Buttons
+
+The joystick is on its own small board. Samsung part `BN96-42664` turns up as a jog button board; **whether it fits this model is unconfirmed**.
 
 ## Leads
 
@@ -82,4 +111,5 @@ From the manual (p. 13): put the `.bin` alone in the root of a FAT32 USB stick, 
 - [neo-g9-49-dp-ddcci](https://github.com/zhubaohi/neo-g9-49-dp-ddcci): a Samsung Novatek whose DisplayPort DDC/CI was fixed with a one-byte patch.
 - [monitor-switch findings](https://github.com/DimpiM/monitor-switch/blob/main/docs/hardware-findings.md): a Samsung "FALCON" Novatek whose DDC/CI wedges when it shows an input with no signal, and recovers on a link reset.
 - [asus-pg42uq-firmware-re](https://github.com/schlarpc/asus-pg42uq-firmware-re), [mpg-341cqpx-qd-oled-re](https://github.com/SergeyZh/mpg-341cqpx-qd-oled-re): newer Novatek NT685xx.
-- [Monitorian 112](https://github.com/emoacht/Monitorian/issues/112): an LU28R55 not responding. [PowerToys 52785](https://github.com/microsoft/PowerToys/issues/52785): Power Display's DDC/CI probing can freeze Windows.
+- [Monitorian 112](https://github.com/emoacht/Monitorian/issues/112) and [304](https://github.com/emoacht/Monitorian/issues/304): an LU28R55 not responding over DisplayPort; in 304 restarting the app a few times got it back. [PowerToys 52785](https://github.com/microsoft/PowerToys/issues/52785): Power Display's DDC/CI probing can freeze Windows.
+- No datasheet for the chip and no in-system programming protocol for it has been found. If an SPI flash programmer is needed for recovery, note that many [CH341A boards put 5 V on the data lines](https://www.flashrom.org/supported_hw/supported_prog/ch341ab.html).
