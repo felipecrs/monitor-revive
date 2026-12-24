@@ -1,6 +1,6 @@
 # Samsung UR55 28" 4K (LU28R550UQLMZD, Brazil)
 
-Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change brightness. Its only button is a joystick, worn but working.
+Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change brightness, and its on-screen menu starts lagging. The menu is driven by its only button, a joystick, which seemed broken until the lag turned out to be part of the same fault.
 
 ## Monitor
 
@@ -12,7 +12,7 @@ Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change
 
 ### DDC/CI stops answering
 
-Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) after about 60 ms, and writes change nothing, although Windows reports them as sent. The picture stays fine, and a second monitor on the same GPU keeps answering. Seen on 2026-12-24.
+Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) after about 60 ms, and writes change nothing, although Windows reports them as sent. The picture stays fine, and a second monitor on the same GPU keeps answering. The on-screen menu lags after each joystick press, and is quick again right after a replug (compared by the owner). Seen on 2026-12-24.
 
 | Tried while hung | DDC/CI after |
 | --- | --- |
@@ -111,7 +111,7 @@ Switching inputs clears the hang from inside the monitor, so firmware should be 
 | `0x3AB07` | `02 AB AD` | `02 BF 50` |
 | `0x3BF50` | `FF` (unused space) | `C2 54 7F 08 12 4C B3 7F 08 12 4D D9 12 AB BA 02 AB AD` |
 
-The 16-bit sum becomes `0x2E7F`, before any version change. If the stuck part is instead the hardware between DisplayPort AUX and I2C, this does nothing. While hung, a menu that lags a second or two on each press would point to the flag.
+The 16-bit sum becomes `0x2E7F`, before any version change. If the stuck part is instead the hardware between DisplayPort AUX and I2C, this does nothing. The menu does lag while hung, which is what a stuck flag predicts, though that does not prove it.
 
 ### Updating it
 
