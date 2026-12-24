@@ -22,6 +22,7 @@ Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) aft
 | Disable and re-enable this monitor's output (`DisplaySwitch.exe /external`, then `/extend`) | still failing |
 | Replug the DisplayPort cable | working again (four times out of four) |
 | Switch the input to HDMI and back with the joystick | working again (once) |
+| Change the menu's DisplayPort version, 1.2 to 1.1 or back | working again (the owner, from earlier use; not timed or probed) |
 
 No trigger has been found:
 
@@ -122,7 +123,7 @@ More from the code (2026-12-24, static reading, none of it tested):
 
 - The EDID is served by the DDC slave hardware from its own SRAM, not by the DisplayPort receiver (`19:70CB` loads it; registers `F087`, `F088`). So a stuck slave block would explain both reads failing. How AUX reaches that block was not found.
 - The patch's cleanup call also clears bit 0 of `0x952A`, which the DDC handler sets on every message and the timeout path leaves set. What the bit does is unknown.
-- No routine that resets only the AUX-to-I2C hardware was found. The routine at `bank02:8672` drops hot-plug and reruns the whole DisplayPort setup, apparently when the menu's DisplayPort version is changed. That can be tried on the monitor without flashing.
+- No routine that resets only the AUX-to-I2C hardware was found. The routine at `bank02:8672` drops hot-plug and reruns the whole DisplayPort setup, apparently when the menu's DisplayPort version is changed. Since changing the version clears the hang, that routine is the reset a better patch should copy.
 
 ### Updating it
 
