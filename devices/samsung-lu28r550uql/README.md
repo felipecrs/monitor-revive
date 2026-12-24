@@ -12,24 +12,25 @@ Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change
 
 ### DDC/CI stops answering
 
-Seen on 2026-12-24. Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) after about 60 ms, while a second monitor on the same GPU answers. **Replugging the DisplayPort cable fixes it** (twice so far), and so does **switching the monitor's input to HDMI and back** (once), both without touching its power. After a reset it has started again in 22 seconds, in under a minute, after about 8 and 18 minutes, and after 21 to 36 minutes (one each). The 22 seconds was with [OpenRGB](https://openrgb.org), which ran during the others, closed, so it is not needed. The owner has also seen it with the menu's DisplayPort version at 1.1 and at 1.2.
+Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) after about 60 ms, and writes change nothing, although Windows reports them as sent. The picture stays fine, and a second monitor on the same GPU keeps answering. Seen on 2026-12-24.
 
 | Tried while hung | DDC/CI after |
 | --- | --- |
-| Turn off Power Display (PowerToys) | still failing |
+| Turn off [Power Display](https://learn.microsoft.com/windows/powertoys/power-display) | still failing |
 | Restart the graphics driver (Win+Ctrl+Shift+B) | still failing |
 | Switch the screens off for 30 s and wake them (`tools/screens-off.ps1`) | still failing |
 | Disable and re-enable this monitor's output (`DisplaySwitch.exe /external`, then `/extend`) | still failing |
-| Replug the DisplayPort cable | working again |
-| Switch the input to HDMI and back with the joystick | working again, then hung within 36 s |
+| Replug the DisplayPort cable | working again (four times out of four) |
+| Switch the input to HDMI and back with the joystick | working again (once) |
 
-It does not need [Power Display](https://learn.microsoft.com/windows/powertoys/power-display) to start: with it off, DDC/CI answered at 17:36 and was hung again by 17:51 (2026-12-24). Screens switching off and PC sleep are not needed either: `tools/ddc-watch.ps1` saw it start between 18:11 and 18:15 with the PC in use, after no sleep and no screen timeout. One read at 18:10 also failed and the next, a minute later, passed. Switching the screens off for 30 s while it worked did not bring the hang back (one try).
+No trigger has been found:
 
-Writes are lost too: brightness writes sent while it was hung reported success to Windows and changed nothing on screen (watched by the owner).
+- After a reset it has started again in 22 seconds, in under a minute, after about 8 and 18 minutes, and after 21 to 36 minutes.
+- It does not need Power Display, [OpenRGB](https://openrgb.org) (closed for the 22-second case), the screens switching off or PC sleep. `tools/ddc-watch.ps1` saw it start with the PC in use.
+- A full `tools/ddc-probe.ps1` run (reads and a capability request) came seconds before one hang, and caused none on the next try.
+- The owner has seen it with the menu's DisplayPort version at 1.1 and at 1.2.
 
-After the input switch brought it back at 18:22:16, one full `tools/ddc-probe.ps1` (six reads and a capability request) ran, and by 18:22:52 it was hung again. The probe alone is not a reliable trigger: after the next replug (18:28) the same probe ran and reads kept answering for the minute watched. That the monitor clears it by itself on an input switch means firmware can recover from it, which is what a patch should do.
-
-Even when it works, some requests fail. Right after the replug, with no pause between requests, every second read failed at once with `0xC0262582`. With 50 ms pauses most reads pass, but some still fail (`0xC0262583`, `0xC0262589`, checksum `0xC026258B`), so a tool has to retry. Even with retries over a second, two reads about 6 s apart can both fail while it is healthy (18:29).
+Even when it works, some requests fail. With no pause between requests, every second read failed at once with `0xC0262582`. With 50 ms pauses most reads pass, but some still fail (`0xC0262583`, `0xC0262589`, checksum `0xC026258B`), so a tool has to retry. Two reads about 6 s apart, each retried, have both failed on a monitor that then recovered by itself.
 
 ### What works over DDC/CI
 
@@ -103,7 +104,7 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 
 ### A patch to try, once there is a way back
 
-Not tested, and it only helps if the hang is the request-pending flag (`2Ah.4`) staying set: the 1 s timeout at `bank03:AB07` leaves it set, and then the idle cleanup never runs. The patch clears the flag, switches the port off and on, and runs the cleanup.
+Switching inputs clears the hang from inside the monitor, so firmware should be able to recover by itself. This patch is not tested, and it only helps if the hang is the request-pending flag (`2Ah.4`) staying set: the 1 s timeout at `bank03:AB07` leaves it set, and then the idle cleanup never runs. The patch clears the flag, switches the port off and on, and runs the cleanup.
 
 | File offset | Old | New |
 | --- | --- | --- |
