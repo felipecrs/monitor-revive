@@ -21,7 +21,7 @@ Seen on 2026-12-24. Every VCP read fails with `0xC0262583` (error receiving data
 | Switch the screens off for 30 s and wake them (`tools/screens-off.ps1`) | still failing |
 | Replug the DisplayPort cable | working again |
 
-It does not need [Power Display](https://learn.microsoft.com/windows/powertoys/power-display) to start: with it off, DDC/CI answered at 17:36 and was hung again by 17:51 (2026-12-24). The owner suspects the screens switching off (Windows turns them off after 5 minutes idle here), which would fit that gap. Switching them off for 30 s while it worked did not bring the hang back (one try); a longer time off and PC sleep are untried.
+It does not need [Power Display](https://learn.microsoft.com/windows/powertoys/power-display) to start: with it off, DDC/CI answered at 17:36 and was hung again by 17:51 (2026-12-24). Screens switching off and PC sleep are not needed either: `tools/ddc-watch.ps1` saw it start between 18:11 and 18:15 with the PC in use, after no sleep and no screen timeout. One read at 18:10 also failed and the next, a minute later, passed. Switching the screens off for 30 s while it worked did not bring the hang back (one try).
 
 A brightness write sent while it was hung reported success to Windows, but the monitor still read 50 after the replug, so it was probably never processed.
 
