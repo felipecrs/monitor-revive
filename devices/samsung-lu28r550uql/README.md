@@ -27,9 +27,9 @@ It does not need [Power Display](https://learn.microsoft.com/windows/powertoys/p
 
 Writes are lost too: brightness writes sent while it was hung reported success to Windows and changed nothing on screen (watched by the owner).
 
-After the input switch brought it back at 18:22:16, one full `tools/ddc-probe.ps1` (six reads and a capability request) ran, and by 18:22:52 it was hung again. Whether the probe triggered it is being tested. That the monitor clears it by itself on an input switch means firmware can recover from it, which is what a patch should do.
+After the input switch brought it back at 18:22:16, one full `tools/ddc-probe.ps1` (six reads and a capability request) ran, and by 18:22:52 it was hung again. The probe alone is not a reliable trigger: after the next replug (18:28) the same probe ran and reads kept answering for the minute watched. That the monitor clears it by itself on an input switch means firmware can recover from it, which is what a patch should do.
 
-Even when it works, some requests fail. Right after the replug, with no pause between requests, every second read failed at once with `0xC0262582`. With 50 ms pauses most reads pass, but some still fail (`0xC0262583`, `0xC0262589`, checksum `0xC026258B`), so a tool has to retry.
+Even when it works, some requests fail. Right after the replug, with no pause between requests, every second read failed at once with `0xC0262582`. With 50 ms pauses most reads pass, but some still fail (`0xC0262583`, `0xC0262589`, checksum `0xC026258B`), so a tool has to retry. Even with retries over a second, two reads about 6 s apart can both fail while it is healthy (18:29).
 
 ### What works over DDC/CI
 

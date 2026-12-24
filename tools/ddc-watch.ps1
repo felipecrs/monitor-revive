@@ -13,8 +13,9 @@ public static class Idle {
     public static uint Seconds() { var i = new Info { size = 8 }; GetLastInputInfo(ref i); return unchecked(GetTickCount() - i.time) / 1000; }
 }
 '@
+# three in a row: two failed reads have been seen on a monitor that was not hung
 $state = ''; $fails = 0; $last = Get-Date
-while ($fails -lt 2) {
+while ($fails -lt 3) {
     $gap = (Get-Date) - $last; $last = Get-Date
     if ($gap.TotalSeconds -gt 3 * $Every) { '{0:dd HH:mm:ss} the PC slept or the watch stalled for {1:N0} min' -f $last, $gap.TotalMinutes }
     $idle = [Idle]::Seconds()
@@ -25,6 +26,6 @@ while ($fails -lt 2) {
     }
     $fails = $new -eq 'NOT answering' ? $fails + 1 : 0
     if ($new -ne $state) { '{0:dd HH:mm:ss} {1} (idle {2} s)' -f $last, $new, $idle; $state = $new }
-    if ($fails -lt 2) { Start-Sleep $Every }
+    if ($fails -lt 3) { Start-Sleep $Every }
 }
 '{0:dd HH:mm:ss} hung' -f (Get-Date)
