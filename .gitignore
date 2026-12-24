@@ -1,0 +1,22 @@
+target/
+
+# never committed: private notes
+AGENTS.local.md
+CLAUDE.local.md
+
+# never committed: vendor firmware, manuals, dumps and Ghidra projects
+vendor/
+*.[Bb][Ii][Nn]
+*.hex
+*.rom
+*.zip
+*.exe
+*.pdf
+*.edid
+*.gpr
+*.rep/
+
+# local tool state
+.claude/settings.local.json
+.claude/worktrees/
+.tokensave/

@@ -1,0 +1,40 @@
+# monitor-revive
+
+Keeping monitors out of the bin by reverse engineering their firmware: control from the PC what a broken button can't, and fix firmware bugs the vendor won't. Each monitor has its own folder.
+
+Flashing monitor firmware can brick the monitor, and there is no warranty.
+
+## Devices
+
+| Device | Firmware | What works | Not yet |
+| --- | --- | --- | --- |
+| [Samsung UR55 28"](devices/samsung-lu28r550uql/README.md) (LU28R550UQL) | Novatek, 8051 (`M-R5528UGDA-1007.1`) | Brightness from the PC; a DisplayPort replug recovers DDC/CI | The cause of the hang, decompiling, flashing |
+
+## Add a device
+
+1. Make `devices/<vendor>-<model>/`, lowercase with hyphens.
+2. Follow [Reviving a monitor](docs/reviving-a-monitor.md), writing what you find in the folder's `README.md` and `manual-steps.md`.
+3. Add a row to the table above.
+
+## Layout
+
+```
+devices/<vendor>-<model>/   one monitor
+  README.md                 facts, quirks, firmware, recovery
+  manual-steps.md           steps that need a person
+  vendor/                   firmware and manuals (never committed)
+docs/                       guides for any monitor
+tools/                      scripts and tools
+```
+
+`tools/ddc-probe.ps1` reads a few [DDC/CI](https://en.wikipedia.org/wiki/Display_Data_Channel) values from every monitor on Windows. It never writes.
+
+```powershell
+pwsh -File tools/ddc-probe.ps1
+```
+
+Agents working here: read [AGENTS.md](AGENTS.md).
+
+## License
+
+MIT ([LICENSE](LICENSE)).
