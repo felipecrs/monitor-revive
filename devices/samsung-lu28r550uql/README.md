@@ -32,10 +32,11 @@ No trigger has been found:
 - A full `tools/ddc-probe.ps1` run (reads and a capability request) came right before a hang twice, and caused none once.
 - The KVM is not needed: with it out of this monitor's path, it hung about 5 minutes after the last reconnect, while a probe with no pause between requests was running, and the EDID read failed the same way. The cables were rearranged at the same time, and which one went where is not certain.
 - The owner has seen it with the menu's DisplayPort version at 1.1 and at 1.2.
-- With no DDC/CI requests at all, it did not hang in 3 hours (2026-12-25): 1069 raw EDID reads, one every 10 s from a reconnect, screens held on, no monitor app running, and a brightness read worked at the end. 15 EDID reads failed, never more than two in a row. That is over four times the longest wait for a hang so far, which suggests DDC/CI requests set it off. It is one run.
+- With no DDC/CI requests at all, it did not hang in 3 hours (2026-12-25): 1069 raw EDID reads, one every 10 s from a reconnect, screens held on, no monitor app running, and a brightness read worked at the end. 15 EDID reads (1.4%) failed, never more than two in a row. That is over four times the longest wait for a hang so far.
 - Hung again the same day, directly connected: brightness reads worked at 07:30, the screens then turned off on idle until 12:20, and it was hung at 12:37. When in between it hung, and what was asking over DDC/CI, is not known. While hung, 5 of 5 raw EDID reads failed, and the same read on a second monitor worked. Windows had not seen it reconnect.
+- The comparison run did not hang either (2026-12-25, 90 minutes, started under 2 minutes after a replug and one Enter press over `0xE7`): the same EDID reads plus one brightness read a minute, each tried up to 5 times. So the 3-hour run does not show that DDC/CI requests set the hang off. The brightness reads did come with more failures: 10 of 90 went unanswered, never more than two in a row, and 9 of those 10 had a failed EDID read within about 10 s. 23 of 535 EDID reads (4.3%) failed. It is one run of each.
 
-Even when it works, some requests fail (measured through the KVM, not repeated without it). With no pause between requests, every second read failed at once with `0xC0262582`. With 50 ms pauses most reads pass, but some still fail (`0xC0262583`, `0xC0262589`, checksum `0xC026258B`), so a tool has to retry. Two reads about 6 s apart, each retried, have both failed on a monitor that then recovered by itself.
+Even when it works, some requests fail, with the KVM or without (the comparison run above was without). Measured through the KVM only: with no pause between requests, every second read failed at once with `0xC0262582`. With 50 ms pauses most reads pass, but some still fail (`0xC0262583`, `0xC0262589`, checksum `0xC026258B`), so a tool has to retry. Two reads about 6 s apart, each retried, have both failed on a monitor that then recovered by itself.
 
 ### What works over DDC/CI
 
@@ -47,7 +48,7 @@ Even when it works, some requests fail (measured through the KVM, not repeated w
 | `0xC9` firmware level | read | `0x220` |
 | `0xD6` power | read | `0x01` (on) |
 
-`pwsh -File tools/remote.ps1` puts the joystick on the keyboard: arrows and Enter drive the on-screen menu, Esc or q quits. It writes the values in [`remote.psd1`](remote.psd1) to the firmware's remote-key code, `0xE7`. Only Enter has been tried on the monitor (2026-12-25, the button guide opened). Picking another input in the menu moves the picture away, and the remote may not reach the monitor from there.
+`pwsh -File tools/remote.ps1` puts the joystick on the keyboard: arrows and Enter drive the on-screen menu, Esc or q quits. It writes the values in [`remote.psd1`](remote.psd1) to the firmware's remote-key code, `0xE7`. Only Enter has been tried on the monitor (2026-12-25: `0x0A01`, then `0x2B05`, opened the button guide, as the owner saw). Arrows and holding a key are untried. Picking another input in the menu moves the picture away, and the remote may not reach the monitor from there.
 
 ### Slow to show a picture again
 
@@ -113,7 +114,7 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 
 ### A lead on the cause (not proven)
 
-Since the 3-hour run points at DDC/CI requests, their path was traced again (2026-12-25, static; the instruction order was checked in a Ghidra listing). The port handler, common code and the same in all 32 banks, moves a byte first and clears its flag afterwards: it reads `F097` at `00:1343` and clears at `00:1357`, and writes `F096` at `00:130F` and `00:1326`, clearing at `00:1313` and `00:132A`. For the first byte of a read it does the reverse (`00:12C4`, then `00:12D1`).
+After the 3-hour run, the path of a DDC/CI request was traced again (2026-12-25, static; the instruction order was checked in a Ghidra listing). The port handler, common code and the same in all 32 banks, moves a byte first and clears its flag afterwards: it reads `F097` at `00:1343` and clears at `00:1357`, and writes `F096` at `00:130F` and `00:1326`, clearing at `00:1313` and `00:132A`. For the first byte of a read it does the reverse (`00:12C4`, then `00:12D1`).
 
 If the handler runs late, the port would be holding the clock. Touching the data register releases it, and if the chip raises the flag for the next byte at once, the clear wipes it. Then no interrupt comes and the clock stays held. EDID reads never run this code.
 
