@@ -105,8 +105,25 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 - The interrupt alone answers reads, and no power, menu or input flag was found that would make them fail on the bus.
 - The cause of the hang is not found. Candidates, none proven: the hardware that carries DisplayPort AUX to I2C getting stuck; port 3 wedging in the middle of a write; the port's interrupt mask (`0xF093`) never being restored.
 - The request-pending flag (`2Ah.4`) stays set after the 1 s timeout (`bank03:AB07`), and the main loop then waits 1 s for it twice on each pass, which would explain the menu lag. The flag alone does not explain the failing requests: the interrupt answers reads without looking at it, and any complete write would clear it.
-- A second search for the cause found no path in the code that explains every symptom. Its best reading, not proven, is that the AUX to I2C hardware stops partway through a write and leaves port 3 waiting. Reading only the EDID for hours would tell whether the DDC/CI code is involved at all.
+- A second search for the cause found no path in the code that explains every symptom. Its best reading, not proven, is that the AUX to I2C hardware stops partway through a write and leaves port 3 waiting. That search came before the 3-hour run above.
 - Input switching was traced (`bank05:CAC2`) and found to write none of the port's registers, so what it resets is not known.
+
+### A lead on the cause (not proven)
+
+Since the 3-hour run points at DDC/CI requests, their path was traced again (2026-12-25, static; the instruction order was checked in a Ghidra listing). The port handler, common code and the same in all 32 banks, moves a byte first and clears its flag afterwards: it reads `F097` at `00:1343` and clears at `00:1357`, and writes `F096` at `00:130F` and `00:1326`, clearing at `00:1313` and `00:132A`. For the first byte of a read it does the reverse (`00:12C4`, then `00:12D1`).
+
+If the handler runs late, the port would be holding the clock. Touching the data register releases it, and if the chip raises the flag for the next byte at once, the clear wipes it. Then no interrupt comes and the clock stays held. EDID reads never run this code.
+
+The gaps:
+
+- That the flag comes back that fast is assumed. If it comes with the ninth clock instead, a late handler loses one byte and recovers.
+- That a stuck port 3 also takes EDID reads down is assumed.
+- Nothing found in the firmware would free the port on a replug or an input switch.
+- The menu lag needs the receiving side to stick, since only a write sets `2Ah.4`.
+
+Clearing first would mean moving each `F095` write ahead of the data access (blocks at `00:1301`, `00:131B`, `00:1343`) and turning the blanket `FF` at `00:137A` and `00:1387` into `1F`, in every bank. The sum would be `0x0178`. Not tested, and not safe to flash.
+
+Without flashing, over DisplayPort: send only requests (exercises receiving) or only raw reads of `0x6F` (exercises sending), and see which one jams and whether the menu lags.
 
 ### A patch to try, once there is a way back
 
@@ -123,6 +140,8 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 C2 54 12 4A F1 7D F4 7C 01 7F 03 12 3A FB 02 AB AD
 78 65 B6 03 05 90 AF F8 E4 F0 C2 54 78 60 22
 ```
+
+To make the reset come after about 1 s instead of about 10 s, the timeout could be cut from 1000 to 100 (file offset `0x3AAE2`, `E8 FC E4` to `64 E4 FC`). Those bytes are checked, but the longest real request is not measured, so it is not part of the patch.
 
 The 16-bit sum becomes `0x1526`, before any version change. Checked against the stock file and emulated (2026-12-24), with the part that loads the EDID left out. Unknown:
 
