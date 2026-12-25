@@ -47,6 +47,8 @@ Even when it works, some requests fail (measured through the KVM, not repeated w
 | `0xC9` firmware level | read | `0x220` |
 | `0xD6` power | read | `0x01` (on) |
 
+`pwsh -File tools/remote.ps1` puts the joystick on the keyboard: arrows and Enter drive the on-screen menu, Esc or q quits. It writes the values in [`remote.psd1`](remote.psd1) to the firmware's remote-key code, `0xE7`. Only Enter has been tried on the monitor (2026-12-25, the button guide opened). Picking another input in the menu moves the picture away, and the remote may not reach the monitor from there.
+
 ### Slow to show a picture again
 
 While DDC/CI was hung, this monitor also stayed black long after the second one, after a graphics driver restart, after the screens were switched off and on, and after its output was disabled and re-enabled. When it was working, the same off and on brought both back together (2026-12-24, not timed).
