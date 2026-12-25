@@ -48,7 +48,7 @@ Even when it works, some requests fail, with the KVM or without (the comparison 
 | `0xC9` firmware level | read | `0x220` |
 | `0xD6` power | read | `0x01` (on) |
 
-`pwsh -File tools/remote.ps1` puts the joystick on the keyboard: arrows and Enter drive the on-screen menu, Esc or q quits. It writes the values in [`remote.psd1`](remote.psd1) to the firmware's remote-key code, `0xE7`. Enter, Up and Down work on the monitor (2026-12-25, as the owner saw). Left, Right and holding a key are untried. Each press is preceded by a brightness read, and a working monitor leaves some unanswered, so the remote asks for a few seconds before it says nothing was sent. Picking another input in the menu moves the picture away, and the remote may not reach the monitor from there.
+`pwsh -File tools/remote.ps1` puts the joystick on the keyboard: arrows and Enter drive the on-screen menu, Esc or q quits. It writes the values in [`remote.psd1`](remote.psd1) to the firmware's remote-key code, `0xE7`. All five keys, Enter and the four directions, work on the monitor (2026-12-25, as the owner saw). Holding a key is untried. Each press is preceded by a brightness read, and a working monitor leaves some unanswered, so the remote asks for a few seconds before it says nothing was sent. Picking another input in the menu moves the picture away, and the remote may not reach the monitor from there.
 
 ### Slow to show a picture again
 
