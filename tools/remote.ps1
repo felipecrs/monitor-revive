@@ -9,11 +9,21 @@ $remote = Import-PowerShellDataFile $Device
 
 function Write-Vcp($h, [uint32]$value) { [DdcSet]::SetVCPFeature($h, $remote.Code, $value) }
 
-# Writes one value, only if the monitor still answers. Returns what happened.
+# Some reads go unanswered on a working monitor, so keep asking for a few seconds before giving up.
+function Wait-Answer($h) {
+    foreach ($try in 1..4) {
+        if ((Read-Vcp $h 0x10) -ne 'unreadable') { return $true }
+        if ($try -eq 1) { Write-Host 'no answer yet, asking again for a few seconds...' }
+        Start-Sleep -Seconds 1
+    }
+    $false
+}
+
+# Writes one value, only if the monitor answers. Returns what happened.
 function Send-Remote($h, [uint32]$value) {
-    if ((Read-Vcp $h 0x10) -eq 'unreadable') { return 'DDC/CI is not answering (hung?): nothing sent. Replug the cable and start again.' }
+    if (-not (Wait-Answer $h)) { return 'no answer, so nothing was sent. Try again; if it keeps failing, replug the cable and start the remote again.' }
     Start-Sleep -Milliseconds 100
-    if (Write-Vcp $h $value) { 'sent' } else { 'the write failed, press again' }
+    if (Write-Vcp $h $value) { 'sent' } else { 'the write failed, try again' }
 }
 
 function Send-Key($h, [ConsoleKey]$key) {
