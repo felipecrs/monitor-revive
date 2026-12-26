@@ -263,7 +263,7 @@ Built and emulated (2026-12-26), **not flashed**. It is there to show what the m
 
 [`patch-recorder.conf`](patch-recorder.conf) is [the patch](#the-patch) plus a logger. [`tools/fw-patch`](../../tools/fw-patch/src/main.rs) writes `vendor/patched-recorder.bin`, 16-bit sum `0x9555`; on the stick it is `M-R5528UGDA-0000.0[9555].bin`.
 
-It is off after every power-up. While off or waiting, the three enabled port handlers and the AUX handlers write the same bytes and leave the same registers as stock (emulated). Once started, it waits for the first request that is not the factory command `C3`, so the PC's own traffic stays out. Each event then takes 9 bytes: the source, four bytes, bytes received so far, next byte to send, the low byte of the timer interrupt's tick counter (IRAM `47h`), and `TH0`.
+It is off after every power-up. While off or waiting, the three enabled port handlers and the AUX handlers write the same bytes and leave the same registers as stock (emulated). Once started, it waits for the first request that is not the factory command `C3`, so the start command's traffic stays out. The stop command's is recorded, at the end. Each event then takes 9 bytes: the source, four bytes, bytes received so far, next byte to send, the low byte of the timer interrupt's tick counter (IRAM `47h`), and `TH0`.
 
 | Source | Hooked at | The four bytes |
 | --- | --- | --- |
@@ -277,14 +277,16 @@ It is off after every power-up. While off or waiting, the three enabled port han
 cargo run --release --manifest-path tools/flash-read/Cargo.toml --bin ddc-record -- devices/samsung-lu28r550uql/flash-read.conf --bus '\\.\DISPLAY2' run <addr> <events>
 ```
 
-One brightness read is about 25 events from a port alone, more with AUX.
+One brightness read is about 25 events from a port alone, more with AUX. A run that is interrupted leaves it started; `log <addr> <events>` stops it.
+
+For the first run, keep it small (`run <addr> 40 1 07`: one read, ports only, 360 bytes), and **unplug the monitor's power once the log is read**, before touching the menu. The boot code clears the RAM, so whatever the log overwrote is gone, unless it had already been saved.
 
 The logger sits at `FF55` in all 32 banks (159 of the 163 bytes no bank uses), the two subcommands in bank 3 after the reset patch.
 
 Where the log goes:
 
-- The monitor accepts `A100`-`AEFF`. Page `A0` is out because the interrupt routines save registers at `A000` and `A011` and put them back, so log bytes there would end up in hardware registers.
-- **No stretch large enough can be proven unused**: the code refers to RAM all over that range. `ddc-record` refuses memory that does not read as zeros. Read `A100`-`AEFF` first (`peek A100 224`), after some menu use. A stretch that is in use after all gets log bytes wherever its owner looks, including in pointers it may write through, until the next power cycle; anything it saves as a setting needs a factory reset.
+- The monitor accepts a log that starts at `A100` or above and ends below `AEFF`. Page `A0` is out because the interrupt routines save registers at `A000` and `A011` and put them back, so log bytes there would end up in hardware registers.
+- **No stretch large enough can be proven unused**: the code refers to RAM all over that range. `ddc-record` refuses memory that does not read as zeros, which is weak evidence: the boot code zeroes all of it, and the longest stretch the code never names is 121 bytes, 13 events. Read `A100`-`AEFF` first (`peek A100 224`), after some menu use. Row `ACA0` reads wrong: it is where the reply is built. A stretch that is in use after all gets log bytes wherever its owner looks, including in pointers it may write through, until the next power cycle; anything it saves as a setting needs a factory reset.
 - The state is at `AFF9`-`AFFD`. Nothing in the firmware names those bytes, but two arrays in page `AF` are indexed by values nobody has bounded (they would reach it at index 48 and 100). `peek AFF0` after menu use shows whether they are zero.
 
 Also not known: how much the logger delays a port interrupt (about 125 instructions while recording and 20 otherwise; neither the CPU speed nor the tick is measured), how deep the stack gets (the hooks add up to 19 bytes of the 147), and whether reading the port's mask register has side effects.

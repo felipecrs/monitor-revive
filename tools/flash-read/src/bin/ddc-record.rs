@@ -129,6 +129,9 @@ fn print_log(bus: &mut dyn Bus, addr: u16, events: u8) -> Result<(), String> {
     println!(
         "{count} events; '+' is ticks since the line above, then TH0, the place within a tick"
     );
+    if count > 0 && left == 0 {
+        println!("the log filled up: later events were dropped");
+    }
     let log = ram(bus, addr, count * ENTRY)?;
     let mut last = None;
     for (n, e) in log.as_chunks::<ENTRY>().0.iter().enumerate() {
@@ -221,9 +224,9 @@ fn run() -> Result<(), String> {
             let mask = more.get(1).map_or(Ok(ALL_SOURCES), |&m| u8::try_from(m));
             let mask = mask.map_err(|_| USAGE)?;
             let size = usize::from(n) * ENTRY;
-            if !(0xA100..0xAF00).contains(&addr) || usize::from(0xAF00 - addr) < size {
+            if !(0xA100..0xAF00).contains(&addr) || usize::from(0xAF00 - addr) <= size {
                 return Err(format!(
-                    "{n} events need {size} bytes between A100 and AEFF"
+                    "{n} events need {size} bytes from A100, ending below AEFF"
                 ));
             }
             // The monitor cannot tell whether something else uses the memory: look first.
