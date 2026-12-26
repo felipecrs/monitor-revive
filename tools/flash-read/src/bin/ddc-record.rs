@@ -269,6 +269,9 @@ fn bench(bus: &mut dyn Bus, rounds: usize, settings: &[Setting]) -> Result<(), S
     let runs = settings.len().max(1);
     let mut counts = vec![[0_u32; KINDS.len()]; runs];
     let mut result = Ok(());
+    // Brightness, contrast and firmware level in turn, so that a request that got lost, or two in a
+    // row, reads as "stale".
+    let mut codes = [0x10, 0x12, 0xC9].iter().copied().cycle();
     'rounds: for round in 0..rounds {
         for i in 0..runs {
             let i = (i + round) % runs;
@@ -278,8 +281,7 @@ fn bench(bus: &mut dyn Bus, rounds: usize, settings: &[Setting]) -> Result<(), S
                 result = Err(e);
                 break 'rounds;
             }
-            // Brightness and contrast in turn: a request that got lost reads as "stale".
-            for &code in [0x10, 0x12].iter().cycle().take(10) {
+            for code in codes.by_ref().take(10) {
                 sleep(Duration::from_millis(100));
                 counts[i][kind(&get(bus, code), code)] += 1;
             }

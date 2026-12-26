@@ -318,15 +318,15 @@ The measurement switched the recorder with `C3 73` before each read, from a scri
 
 Built and emulated (2026-12-26), **not flashed**. The [recorder](#what-the-recorder-showed) showed that a slower port 3 interrupt cuts the first-byte stalls, but not why. This build has three switches that the PC sets while the monitor runs, so each candidate fix can be measured on one firmware.
 
-[`patch-test.conf`](patch-test.conf) is [the patch](#the-patch) plus the switches. `fw-patch` writes `vendor/patched-test.bin`, 16-bit sum `0x3C8B`; on the stick it is `M-R5528UGDA-0000.0[3C8B].bin`. It replaces the recorder: `run` and `log` do not work on it, `peek` does.
+[`patch-test.conf`](patch-test.conf) is [the patch](#the-patch) plus the switches. `fw-patch` writes `vendor/patched-test.bin`, 16-bit sum `0xC84B`; on the stick it is `M-R5528UGDA-0000.0[C84B].bin`. It replaces the recorder: `run` and `log` do not work on it, `peek` does.
 
 | Switch | Hooked at | What it does | What it tries |
 | --- | --- | --- | --- |
 | `in`, 0 to 255 | `00:12B0`, handler entry | waits that many loops | the delay that logging added |
-| `data`, 0 to 255 | `00:12C4`, `130F`, `1326`, `1343` | waits that many loops before each byte is written or read | a flag raised before its register is ready |
+| `data`, 0 to 255 | `00:130F`, `1326`, `1343` | waits that many loops before each byte is written or read | a flag raised before its register is ready |
 | `one`, 0 or 1 | `00:1334`, `1367`, after each byte | leaves the interrupt | the handler acting again on a flag it has just cleared |
 
-For the first byte of a reply the wait is at `12C4`, before the handler clears the flag, because stock clears first and then writes: more in between is what [broke reads](#the-ddc-handler-fix) before.
+The first byte of a reply is not delayed by `data`: stock clears its flags and then writes it, and more in between is what [broke reads](#the-ddc-handler-fix) before.
 
 With all three at 0 the handler writes the same registers in the same order as Samsung's (emulated). It is slower by about 14 instructions a byte and 20 an interrupt, so compare a switch with `0,0,0` on this build, not with stock. One loop is one `DJNZ`; the CPU speed is not measured. For scale, the logger added about 125 instructions per interrupt. The switches are RAM at `AFF9` to `AFFB`, which boot clears.
 
@@ -335,10 +335,12 @@ With all three at 0 the handler writes the same registers in the same order as S
 There is also a log: 4 bytes on entry and on exit of the port 3 handler (flags, status, next byte to send, bytes received), 31 events at `A5F4` to `A66F`, which [read as zeros](#the-recorder) on this monitor; unplug its power after reading a log, before using the menu. The log is there to show why the third "send the next byte" interrupt does not come. The exit is logged at the handler's last check (`00:137C`), not at `1389`, where interrupts of other ports jump to.
 
 ```powershell
-cargo run --release --manifest-path tools/flash-read/Cargo.toml --bin ddc-record -- devices/samsung-lu28r550uql/flash-read.conf --bus '\\.\DISPLAY2' bench 10 0,0,0 200,0,0 0,200,0 0,0,1
+cargo run --release --manifest-path tools/flash-read/Cargo.toml --bin ddc-record -- devices/samsung-lu28r550uql/flash-read.conf --bus '\\.\DISPLAY2' bench 10 0,0,0 200,0,0 0,200,0
 ```
 
-`bench` reads brightness and contrast in turn, 10 times under each `in,data,one`, 10 rounds, and counts the outcomes. With no setting it counts on any firmware, for a before and after. `trace <setting>` logs one read. Underneath is `C3 74 in data one log`, where `log` is `5A` to start a log and 0 to stop it.
+Measure `one` by itself and last (`bench 10 0,0,0 0,0,1`), since it may stop DDC/CI. `bench` reads brightness, contrast and firmware level in turn, 10 times under each `in,data,one`, 10 rounds, and counts the outcomes. With no setting it counts on any firmware, for a before and after. `trace <setting>` logs one read. Underneath is `C3 74 in data one log`, where `log` is `5A` to start a log and 0 to stop it.
+
+The way back is [the same as for any flash](#before-any-flash). If the new code misbehaves on DDC/CI traffic, unplug the video cable first.
 
 ### Updating it
 
