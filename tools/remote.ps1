@@ -9,13 +9,15 @@ $remote = Import-PowerShellDataFile $Device
 
 function Write-Vcp($h, [uint32]$value) { [DdcSet]::SetVCPFeature($h, $remote.Code, $value) }
 
-# Some reads go unanswered on a working monitor, so keep asking for a few seconds before giving up.
+# A working monitor can leave half of single reads unanswered, so ask often and stop at the first answer.
 function Wait-Answer($h) {
-    foreach ($try in 1..4) {
-        if ((Read-Vcp $h 0x10) -ne 'unreadable') { return $true }
-        if ($try -eq 1) { Write-Host 'no answer yet, asking again for a few seconds...' }
-        Start-Sleep -Seconds 1
-    }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $told = $false
+    do {
+        if ((Read-Vcp $h 0x10 -tries 1) -ne 'unreadable') { return $true }
+        if (-not $told -and $clock.ElapsedMilliseconds -ge 1000) { Write-Host 'no answer yet, still asking...'; $told = $true }
+        Start-Sleep -Milliseconds 100
+    } while ($clock.ElapsedMilliseconds -lt 5000)
     $false
 }
 
@@ -31,6 +33,20 @@ function Send-Key($h, [ConsoleKey]$key) {
     if ($value) { "${key}: $(Send-Remote $h $value)" }
 }
 
+function Test-Press { [Console]::KeyAvailable }
+function Read-Press { [Console]::ReadKey($true).Key }
+
+# Sends each press until Esc or q. Of the presses made while one is going out, only the last is kept,
+# so a held key cannot pile up.
+function Invoke-Remote($h) {
+    $next = $null
+    while (($key = $next ?? (Read-Press)) -notin 'Escape', 'Q') {
+        Send-Key $h $key
+        $next = $null
+        while (Test-Press) { $next = Read-Press }
+    }
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }   # remote.test.ps1 loads the functions only
 
 $found = @(Get-DdcMonitor $remote.Model)
@@ -39,8 +55,5 @@ $h = $found[0][0].Handle
 $unlock = Send-Remote $h $remote.Unlock
 if ($unlock -ne 'sent') { "unlock: $unlock"; exit 1 }
 'Arrows and Enter drive the menu. Esc or q quits.'
-while (($key = [Console]::ReadKey($true).Key) -notin 'Escape', 'Q') {
-    Send-Key $h $key
-    while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) }   # a held key must not queue presses
-}
+Invoke-Remote $h
 [void][DdcSet]::DestroyPhysicalMonitors($found[0].Count, $found[0])

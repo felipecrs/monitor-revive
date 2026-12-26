@@ -41,12 +41,12 @@ function Get-DdcMonitor([string]$model) {
     }
 }
 
-# '50 of 100', or 'unreadable' after five tries.
-function Read-Vcp($h, [byte]$code) {
-    foreach ($try in 1..5) {
+# '50 of 100', or 'unreadable' after $tries tries.
+function Read-Vcp($h, [byte]$code, [int]$tries = 5) {
+    foreach ($try in 1..$tries) {
         $cur = 0u; $max = 0u
         if ([DdcSet]::GetVCPFeatureAndVCPFeatureReply($h, $code, [IntPtr]::Zero, [ref]$cur, [ref]$max)) { return "$cur of $max" }
-        Start-Sleep -Milliseconds 150
+        if ($try -lt $tries) { Start-Sleep -Milliseconds 150 }
     }
     'unreadable'
 }

@@ -41,6 +41,8 @@ No trigger has been found:
 
 Even when it works, some requests fail, with the KVM or without (the comparison run above was without). Measured through the KVM only: with no pause between requests, every second read failed at once with `0xC0262582`. With 50 ms pauses most reads pass, but some still fail (`0xC0262583`, `0xC0262589`, checksum `0xC026258B`), so a tool has to retry. Two reads about 6 s apart, each retried, have both failed on a monitor that then recovered by itself.
 
+After the flash (2026-12-26), single brightness reads 250 ms apart failed 30 times out of 60 with `tools/remote.ps1` open and 31 out of 60 with it closed for 40 s, up to 10 in a row, with `0xC0262583` and `0xC0262589`. The monitor had not reconnected since the flash, and a watcher reading once a minute, with retries, had seen none unanswered. The owner had to press the remote several times before a press took, and says it was this bad before the flash, which they are sure did not cause it. No count made the same way exists from before. Whether writes are lost as often is not known: the remote cannot read its code back.
+
 ### What works over DDC/CI
 
 | Code | What | Tried (2026-12-24) |
@@ -51,7 +53,7 @@ Even when it works, some requests fail, with the KVM or without (the comparison 
 | `0xC9` firmware level | read | `0x220` |
 | `0xD6` power | read | `0x01` (on) |
 
-`pwsh -File tools/remote.ps1` puts the joystick on the keyboard: arrows and Enter drive the on-screen menu, Esc or q quits. It writes the values in [`remote.psd1`](remote.psd1) to the firmware's remote-key code, `0xE7`. All five keys, Enter and the four directions, work on the monitor (2026-12-25, as the owner saw). Holding a key is untried. Each press is preceded by a brightness read, and a working monitor leaves some unanswered, so the remote asks for a few seconds before it says nothing was sent. Picking another input in the menu moves the picture away, and the remote may not reach the monitor from there.
+`pwsh -File tools/remote.ps1` puts the joystick on the keyboard: arrows and Enter drive the on-screen menu, Esc or q quits. It writes the values in [`remote.psd1`](remote.psd1) to the firmware's remote-key code, `0xE7`. All five keys, Enter and the four directions, work on the monitor (2026-12-25, as the owner saw). Holding a key is untried. Each press is preceded by a brightness read, which a working monitor often leaves unanswered, so the remote asks about every 100 ms for up to 5 s and sends the press at the first answer. Of the presses made meanwhile, only the last is kept. Picking another input in the menu moves the picture away, and the remote may not reach the monitor from there.
 
 ### Slow to show a picture again
 
@@ -183,7 +185,7 @@ In the decompiled code (2026-12-24, none of it tested):
 - Writing chip 1 never erases `0x0200` to `0x0FFF` (zeros in the stock file), so code put there is silently lost.
 - Accepted chips (table at `CODE:1542`): `C2 20 15` (MX25L16), `EF 40 15` (W25Q16), `1C 70 15` (EN25QH16), `A1 40 15` (FM25Q16).
 
-**Flashed once (2026-12-26).** The patched file went in as `M-R5528UGDA-0000.0[0EC3].Bin`, alone on a freshly formatted FAT32 stick, after the menu asked "Update from version 1007.1 to version 0000.0?". The monitor came back and was read right after: brightness 50, contrast 50, input `0x0F`, firmware level `0x220` (as before), power on. None of that tells the two firmwares apart, so whether the new code is the one running is not known. Only the next hang can show it.
+**Flashed once (2026-12-26).** The patched file went in as `M-R5528UGDA-0000.0[0EC3].Bin`, alone on a freshly formatted FAT32 stick, after the menu asked "Update from version 1007.1 to version 0000.0?". The monitor came back and was read right after: brightness 50, contrast 50, input `0x0F`, firmware level `0x220` (as before), power on. None of that tells the two firmwares apart, so whether the new code is the one running is not known. Only the next hang can show it. The patch's reset can blank the screen: no black blink has been seen since the flash (2026-12-26), and the owner would be very unhappy if black flashes started during work.
 
 ### Before any flash
 
