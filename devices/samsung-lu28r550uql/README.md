@@ -338,7 +338,7 @@ There is also a log: 4 bytes on entry and on exit of the port 3 handler (flags, 
 cargo run --release --manifest-path tools/flash-read/Cargo.toml --bin ddc-record -- devices/samsung-lu28r550uql/flash-read.conf --bus '\\.\DISPLAY2' bench 10 0,0,0 200,0,0 0,200,0
 ```
 
-Measure `one` by itself and last (`bench 10 0,0,0 0,0,1`), since it may stop DDC/CI. `bench` reads brightness, contrast and firmware level in turn, 10 times under each `in,data,one`, 10 rounds, and counts the outcomes. With no setting it counts on any firmware, for a before and after. `trace <setting>` logs one read. Underneath is `C3 74 in data one log`, where `log` is `5A` to start a log and 0 to stop it.
+Measure `one` by itself and last (`bench 10 0,0,0 0,0,1`), since it may stop DDC/CI. `bench` reads brightness, contrast and firmware level in turn, 10 times under each `in,data,one`, 10 rounds, and counts the outcomes. With no setting it counts on any firmware, for a before and after. `writes` takes the same arguments, sets the brightness a few points lower 10 times a round, counts how many changes a read then shows, and puts the value back. `trace <setting>` logs one read. Underneath is `C3 74 in data one log`, where `log` is `5A` to start a log and 0 to stop it.
 
 The way back is [the same as for any flash](#before-any-flash). If the new code misbehaves on DDC/CI traffic, unplug the video cable first.
 
@@ -360,20 +360,42 @@ All on 2026-12-26, over DisplayPort through NVAPI and the KVM: `bench`, single r
 | 100 | | 62 of 190 (33%) | | |
 | 110 | | | | 72 of 140 (51%) |
 
-- From `in` 60 up, first-byte-only replies (`6E 6E 6E`) drop from about 12% to 3% and read errors from about 60% to 25 to 40%. Null messages do not drop.
-- `200,0,0`: the monitor all but stopped answering (1 of 30 reads good) until the switches were set back.
-- `data` 40: not one reply came back under it, the one to the command that set it included (20 tries).
+- In runs 3 and 4, from `in` 60 up, first-byte-only replies (`6E 6E 6E`) are 2 to 4% (12% at 0) and read errors 24 to 32% (60% at 0). Run 2 at 100 is worse, 7% and 52%. Null messages (`6E 80 BE`) rise, from 4% to 11%.
+- `200,0,0`: the command that set it was not confirmed, and 1 of 30 reads right after was good (whether the switch had taken is not known). Setting the switches back worked.
+- `data` 40: the command that set it was never confirmed (20 tries), so nothing was read under it.
 - `one`: the command that set it was never confirmed in two rounds, and the owner saw the screen go black twice during that run, most likely [the patch](#the-patch)'s DisplayPort reset (not verified). It was not tried again.
 
 The bus also dropped out now and then, under every setting, for a second or more.
 
-### The wait
+#### Brightness changes, and the second delay
 
-Built and emulated (2026-12-26), **not flashed**. [`patch-wait.conf`](patch-wait.conf) is [the test build](#the-test-build) with a wait of 70 loops on from boot. `fw-patch` writes `vendor/patched-wait.bin`, 16-bit sum `0x702B`; on the stick it is `M-R5528UGDA-0000.0[702B].bin`.
+`writes` set the brightness and read until it showed, up to 20 reads. A change that the bus took and that never showed is lost without the PC knowing. Each cell is one run.
 
-`ddc-record` works on it as on the test build, with one difference: `in` = 0 means the 70 loops, and `1,0,0` is close to Samsung's timing.
+| `in`, `data` | Good reads | Changes that arrived |
+| --- | --- | --- |
+| 1, 0 (next to no wait) | | 28 of 80 (35%), 37 more could not be checked |
+| 70, 0 | 91 of 160 (57%) | 41 of 70 (59%); 61 of 100 (61%); 143 of 280 (51%) |
+| 70, 3 | | 39 of 80 (49%) |
+| 70, 10 | 109 of 180 (61%); 93 of 130 (72%) | 72 of 100 (72%); 195 of 270 (72%); 177 of 250 (71%) |
+| 70, 14 | 119 of 150 (79%) | 171 of 240 (71%) |
+| 70, 18 | 88 of 110 (80%); 106 of 130 (82%) | 132 of 170 (78%); 133 of 180 (74%) |
+| 70, 26 | 4 of 150 (3%) | reads too broken to check |
 
-It helps and does not cure: with 70 set from the PC, 55% of single reads were good against 14 to 18% with none, so a program still has to retry, and the second monitor gets 240 of 240. Not checked: this file on the monitor, where the 70 comes from the firmware and not from the PC.
+- `in` does nothing for changes: of those that could be checked, 65% arrived at 1 and 63% at 70, in the same run.
+- A small `data` does: 55% against 72% at 0 and 10 in the longest run (about 270 tries each).
+- Reads break between `data` 18 and 26.
+
+### The waits
+
+Built and emulated (2026-12-26), **not flashed**. [`patch-wait.conf`](patch-wait.conf) is [the test build](#the-test-build) with two of its switches set from boot: `in` 70 and `data` 14. At the first DisplayPort interrupt after boot, `in` reads 0 and both are written; from then on the code that was measured runs. `fw-patch` writes `vendor/patched-wait.bin`, 16-bit sum `0x22AB`; on the stick it is `M-R5528UGDA-0000.0[22AB].bin`.
+
+70 is inside the range where the wait did well (60 to 110). 14 is between 10 and 18, clear of 26.
+
+`ddc-record` works on it as on the test build, except that `in` = 0 puts 70 and 14 back: `0,0,0` is the firmware as it boots, and `1,0,0` is close to Samsung's timing.
+
+It helps and does not cure. With these values set from the PC, 79% of single reads were good and 71% of brightness changes arrived, so a program still has to read back and try again. The second monitor reads 240 of 240. It was never measured side by side with Samsung's handler: the recorder build with its logger off read 42% in the morning and 9 to 12% in the afternoon, so only counts from one run compare.
+
+Not checked: this file on the monitor. If reads break under 14 on another cable or computer, `ddc-record ... set 70,10,0` holds until the monitor loses power.
 
 ### Updating it
 
@@ -390,7 +412,7 @@ In the decompiled code (2026-12-24, none of it tested):
 - Writing chip 1 never erases `0x0200` to `0x0FFF` (zeros in the stock file), so code put there is silently lost.
 - Accepted chips (table at `CODE:1542`): `C2 20 15` (MX25L16), `EF 40 15` (W25Q16), `1C 70 15` (EN25QH16), `A1 40 15` (FM25Q16).
 
-**Flashed once (2026-12-26).** The patched file went in as `M-R5528UGDA-0000.0[0EC3].Bin`, alone on a freshly formatted FAT32 stick, after the menu asked "Update from version 1007.1 to version 0000.0?". The monitor came back and was read right after: brightness 50, contrast 50, input `0x0F`, firmware level `0x220` (as before), power on. None of that tells the two firmwares apart. The [recorder](#the-recorder) build flashed later does, so a patched file does run. Whether the reset patch ends a hang only the next hang can show. The patch's reset can blank the screen: no black blink has been seen since the flash (2026-12-26), and the owner would be very unhappy if black flashes started during work.
+**Flashed once (2026-12-26).** The patched file went in as `M-R5528UGDA-0000.0[0EC3].Bin`, alone on a freshly formatted FAT32 stick, after the menu asked "Update from version 1007.1 to version 0000.0?". The monitor came back and was read right after: brightness 50, contrast 50, input `0x0F`, firmware level `0x220` (as before), power on. None of that tells the two firmwares apart. The [recorder](#the-recorder) build flashed later does, so a patched file does run. Whether the reset patch ends a hang only the next hang can show. The patch's reset can blank the screen: no black blink was reported until the [test build's measurements](#what-the-test-build-measured), when the owner saw two (2026-12-26). They would be very unhappy if black flashes started during work.
 
 ### Before any flash
 

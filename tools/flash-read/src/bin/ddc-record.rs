@@ -29,7 +29,10 @@ starts, wait <data> (0-255) before each byte, and one byte per interrupt if <one
   bench <rounds> [<setting>...] read 10 times under each setting, <rounds> times, and count what
                                 came back, skipping a setting the monitor does not confirm;
                                 without settings, count on any firmware
-trace and bench set the switches to 0,0,0 when they end. If one is interrupted, run set 0,0,0, or
+  writes <rounds> [<setting>...]
+                                the same, but change the brightness a few points 10 times and count
+                                how many changes arrived; it puts the brightness back at the end
+trace, bench and writes set the switches to 0,0,0 when they end. If one is interrupted, run set 0,0,0, or
 unplug the monitor's power.
 <bus> is a display name such as \\\\.\\DISPLAY1 on Windows, /dev/i2c-N on Linux.
 <addr> is hex, from A100, and must be memory that reads as zeros: --reuse takes it anyway, for
@@ -264,29 +267,33 @@ fn trace(bus: &mut dyn Bus, set: Setting, reuse: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Read 10 times under each setting, `rounds` times over, and count the outcomes. The settings take
-/// turns, in a different order each round, so that a change in the bus falls on all. With no
-/// settings, nothing is set: the count is of whatever firmware is on the monitor.
-fn bench(bus: &mut dyn Bus, rounds: usize, settings: &[Setting]) -> Result<(), String> {
+/// Run `trial` 10 times under each setting, `rounds` times over, and count what it answers, as an
+/// index into `names`. The settings take turns, in a different order each round, so that a change in
+/// the bus falls on all. With no settings, nothing is set: the count is of whatever firmware is on
+/// the monitor.
+fn bench(
+    bus: &mut dyn Bus,
+    rounds: usize,
+    settings: &[Setting],
+    names: &[&str],
+    mut trial: impl FnMut(&mut dyn Bus) -> usize,
+) -> Result<(), String> {
     let runs = settings.len().max(1);
-    let mut counts = vec![[0_u32; KINDS.len()]; runs];
+    let mut counts = vec![vec![0_u32; names.len()]; runs];
     let mut skipped = vec![0_u32; runs];
     let mut skipped_in_a_row = 0;
     let mut result = Ok(());
-    // Brightness, contrast and firmware level in turn, so that a request that got lost, or two in a
-    // row, reads as "stale".
-    let mut codes = [0x10, 0x12, 0xC9].iter().copied().cycle();
     'rounds: for round in 0..rounds {
         for i in 0..runs {
             let i = (i + round) % runs;
             if let Some(&set) = settings.get(i) {
                 if let Err(e) = switches(bus, set, 0) {
-                    // Which switches these reads would fall under is not known: leave them out.
+                    // Which switches these tries would fall under is not known: leave them out.
                     // The bus drops out now and then under any of them.
                     eprintln!("{set:?} not confirmed: {e}");
                     skipped[i] += 1;
                     skipped_in_a_row += 1;
-                    // six in a row is over a minute with no answer
+                    // six in a row: no answer for 10 s at least, a minute if the bus is held
                     if skipped_in_a_row == 6 {
                         result = Err(e);
                         break 'rounds;
@@ -295,9 +302,8 @@ fn bench(bus: &mut dyn Bus, rounds: usize, settings: &[Setting]) -> Result<(), S
                 }
                 skipped_in_a_row = 0;
             }
-            for code in codes.by_ref().take(10) {
-                sleep(Duration::from_millis(100));
-                counts[i][kind(&get(bus, code), code)] += 1;
+            for _ in 0..10 {
+                counts[i][trial(bus)] += 1;
             }
         }
         eprintln!("round {} of {rounds}", round + 1);
@@ -305,7 +311,7 @@ fn bench(bus: &mut dyn Bus, rounds: usize, settings: &[Setting]) -> Result<(), S
     // Printed even when a setting stopped DDC/CI half way.
     println!(
         "in,data,one  {}  skipped",
-        KINDS.map(|k| format!("{k:>9}")).concat()
+        names.iter().map(|k| format!("{k:>9}")).collect::<String>()
     );
     for (i, count) in counts.iter().enumerate() {
         let name = settings
@@ -313,11 +319,91 @@ fn bench(bus: &mut dyn Bus, rounds: usize, settings: &[Setting]) -> Result<(), S
             .map_or("as it is".into(), |[i, d, o]| format!("{i},{d},{o}"));
         println!(
             "{name:<13}{}{:>9}",
-            count.map(|c| format!("{c:>9}")).concat(),
+            count.iter().map(|c| format!("{c:>9}")).collect::<String>(),
             skipped[i]
         );
     }
     result
+}
+
+/// `bench` on reads: brightness, contrast and firmware level in turn, so that a request that got
+/// lost, or two in a row, reads as "stale".
+fn reads(bus: &mut dyn Bus, rounds: usize, settings: &[Setting]) -> Result<(), String> {
+    let mut codes = [0x10, 0x12, 0xC9].into_iter().cycle();
+    bench(bus, rounds, settings, &KINDS, |bus| {
+        let code = codes.next().expect("endless");
+        sleep(Duration::from_millis(100));
+        kind(&get(bus, code), code)
+    })
+}
+
+/// What `writes` counts. "lost" was accepted on the wire and did not arrive; "unknown" is a change
+/// no read could check; "refused" is one the bus reported as failed.
+const WRITES: [&str; 4] = ["landed", "lost", "unknown", "refused"];
+
+/// Set the brightness, then read until it shows, or often enough to say it does not.
+fn write_once(bus: &mut dyn Bus, value: u8) -> usize {
+    sleep(Duration::from_millis(100));
+    if bus
+        .transfer(DDC, &frame(&[0x03, 0x10, 0, value]), &mut [])
+        .is_err()
+    {
+        return 3;
+    }
+    let mut others = 0;
+    for _ in 0..20 {
+        sleep(Duration::from_millis(100));
+        let got = get(bus, 0x10);
+        if kind(&got, 0x10) == 0 {
+            if got.is_ok_and(|r| r[9] == value) {
+                return 0;
+            }
+            others += 1;
+        }
+    }
+    if others >= 3 { 1 } else { 2 }
+}
+
+/// The brightness now. A contrast read has to succeed right before, so that a brightness reply left
+/// from earlier cannot pass for the current one.
+fn brightness(bus: &mut dyn Bus) -> Result<u8, String> {
+    for _ in 0..100 {
+        sleep(Duration::from_millis(100));
+        let flushed = kind(&get(bus, 0x12), 0x12) == 0;
+        let got = get(bus, 0x10);
+        if flushed && kind(&got, 0x10) == 0 {
+            return got.map(|r| r[9]);
+        }
+    }
+    Err("no good brightness read".into())
+}
+
+/// `bench` on brightness changes, a few points below the current value, which is put back at the end.
+fn writes(bus: &mut dyn Bus, rounds: usize, settings: &[Setting]) -> Result<(), String> {
+    let was = brightness(bus)?;
+    println!("brightness is {was}");
+    // Five values in turn, so that one left from an earlier change is not taken for this one.
+    let mut values = (1..=5_u8)
+        .map(|d| if was >= 5 { was - d } else { was + d })
+        .cycle();
+    let mut count = |bus: &mut dyn Bus| {
+        bench(bus, rounds, settings, &WRITES, |bus| {
+            write_once(bus, values.next().expect("endless"))
+        })
+    };
+    let done = if settings.is_empty() {
+        count(bus)
+    } else {
+        then_off(bus, count)
+    };
+    for _ in 0..10 {
+        if write_once(bus, was) == 0 {
+            println!("brightness put back to {was}");
+            return done;
+        }
+    }
+    eprintln!("The brightness may not be back: it was {was}.");
+    done
 }
 
 fn setting(text: &str) -> Result<Setting, String> {
@@ -386,16 +472,19 @@ fn run() -> Result<(), String> {
             let s = setting(s)?;
             return then_off(&mut bus, |bus| trace(bus, s, reuse));
         }
-        ("bench", &[rounds, ref list @ ..]) => {
+        ("bench" | "writes", &[rounds, ref list @ ..]) => {
             let rounds = rounds.parse().map_err(|_| USAGE)?;
             let list = list
                 .iter()
                 .map(|s| setting(s))
                 .collect::<Result<Vec<_>, _>>()?;
-            if list.is_empty() {
-                return bench(&mut bus, rounds, &list);
+            if command == "writes" {
+                return writes(&mut bus, rounds, &list);
             }
-            return then_off(&mut bus, |bus| bench(bus, rounds, &list));
+            if list.is_empty() {
+                return reads(&mut bus, rounds, &list);
+            }
+            return then_off(&mut bus, |bus| reads(bus, rounds, &list));
         }
         _ => {}
     }
@@ -473,6 +562,24 @@ mod tests {
         stock: bool,
         /// A wait on entry that the test build does not confirm.
         refuse: Option<u8>,
+        brightness: u8,
+        drop_writes: bool,
+        gets: u32,
+    }
+
+    impl Default for Monitor {
+        fn default() -> Self {
+            Monitor {
+                ram: (0..64).collect(),
+                reply: [0; 23],
+                lose_next_request: false,
+                stock: false,
+                refuse: None,
+                brightness: 50,
+                drop_writes: false,
+                gets: 0,
+            }
+        }
     }
 
     impl Bus for Monitor {
@@ -486,8 +593,26 @@ mod tests {
             }
             let data = &write[2..write.len() - 1];
             let mut reply = [0; 23];
+            if data[0] == 0x03 {
+                if !self.drop_writes {
+                    self.brightness = data[3];
+                }
+                return Ok(());
+            }
             if data[0] == 0x01 {
-                reply[..10].copy_from_slice(&[DDC, 0x88, 2, 0, data[1], 0, 0, 0x64, 0, 0x32]);
+                self.gets += 1;
+                reply[..10].copy_from_slice(&[
+                    DDC,
+                    0x88,
+                    2,
+                    0,
+                    data[1],
+                    0,
+                    0,
+                    0x64,
+                    0,
+                    self.brightness,
+                ]);
                 reply[10] = reply[..10].iter().fold(0x50, |sum, b| sum ^ b);
                 self.reply = reply;
                 return Ok(());
@@ -534,13 +659,7 @@ mod tests {
 
     #[test]
     fn switches_are_confirmed_by_their_echo() {
-        let mut bus = Monitor {
-            ram: (0..64).collect(),
-            reply: [0; 23],
-            lose_next_request: false,
-            stock: false,
-            refuse: None,
-        };
+        let mut bus = Monitor::default();
         assert_eq!(
             switches(&mut bus, [9, 8, 1], WAITING),
             Ok((8, 0xA600, 0x7C))
@@ -582,24 +701,29 @@ mod tests {
     #[test]
     fn bench_carries_on_past_a_setting_that_is_not_confirmed() {
         let mut bus = Monitor {
-            ram: Vec::new(),
-            reply: [0; 23],
-            lose_next_request: false,
-            stock: false,
             refuse: Some(9),
+            ..Monitor::default()
         };
-        assert_eq!(bench(&mut bus, 1, &[[9, 0, 0], OFF]), Ok(()));
+        assert_eq!(reads(&mut bus, 1, &[[9, 0, 0], OFF]), Ok(()));
+        // ten reads under the setting that was confirmed, none under the other
+        assert_eq!(bus.gets, 10);
+        // and it gives up when nothing is confirmed
+        assert!(reads(&mut bus, 6, &[[9, 0, 0]]).is_err());
+        assert_eq!(bus.gets, 10);
+    }
+
+    #[test]
+    fn a_change_counts_only_if_it_shows() {
+        let mut bus = Monitor::default();
+        assert_eq!(WRITES[write_once(&mut bus, 47)], "landed");
+        assert_eq!(brightness(&mut bus), Ok(47));
+        bus.drop_writes = true;
+        assert_eq!(WRITES[write_once(&mut bus, 46)], "lost");
     }
 
     #[test]
     fn a_lost_request_is_sent_again() {
-        let mut bus = Monitor {
-            ram: (0..64).collect(),
-            reply: [0; 23],
-            lose_next_request: false,
-            stock: false,
-            refuse: None,
-        };
+        let mut bus = Monitor::default();
         assert_eq!(row(&mut bus, 0xA600).unwrap()[..2], [0, 1]);
         // The reply to the row above is still there: it must not pass for the next row.
         bus.lose_next_request = true;
