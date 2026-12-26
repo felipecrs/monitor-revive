@@ -261,9 +261,9 @@ The way back is the USB update with a file that has neither change: `patched-dp-
 
 Built and emulated (2026-12-26), **not flashed**. It is there to show what the monitor does between a request and the next transfer, which is the one that [stalls](#ddcci-stops-answering), and which port is DisplayPort.
 
-[`patch-recorder.conf`](patch-recorder.conf) is [the patch](#the-patch) plus a logger. [`tools/fw-patch`](../../tools/fw-patch/src/main.rs) writes `vendor/patched-recorder.bin`, 16-bit sum `0xA7F3`; on the stick it is `M-R5528UGDA-0000.0[A7F3].bin`.
+[`patch-recorder.conf`](patch-recorder.conf) is [the patch](#the-patch) plus a logger. [`tools/fw-patch`](../../tools/fw-patch/src/main.rs) writes `vendor/patched-recorder.bin`, 16-bit sum `0x9555`; on the stick it is `M-R5528UGDA-0000.0[9555].bin`.
 
-It is off after every power-up. While off, the three enabled port handlers and the AUX handlers write the same bytes and leave the same registers as stock (emulated). While on, each event takes 9 bytes: the source, four bytes, bytes received so far, next byte to send, the low byte of the timer interrupt's tick counter (IRAM `47h`), and `TH0`.
+It is off after every power-up. While off or waiting, the three enabled port handlers and the AUX handlers write the same bytes and leave the same registers as stock (emulated). Once started, it waits for the first request that is not the factory command `C3`, so the PC's own traffic stays out. Each event then takes 9 bytes: the source, four bytes, bytes received so far, next byte to send, the low byte of the timer interrupt's tick counter (IRAM `47h`), and `TH0`.
 
 | Source | Hooked at | The four bytes |
 | --- | --- | --- |
@@ -271,19 +271,23 @@ It is off after every power-up. While off, the three enabled port handlers and t
 | DisplayPort AUX | `00:10D8`, `00:1129` | the request header at `A9D6` |
 | request, reply | `bank03:A295`, `bank03:A3BC` | the first four bytes at `ACF5`, `ACA5` |
 
-The factory command `C3` gets two subcommands, which stock answers with zeros: `72 hi lo` reads 16 bytes of RAM, and `73 mask n hi lo` logs the next `n` events at `hi:lo` (`n` 0 stops). `ddc-record` drives them:
+`C3` gets two subcommands, which stock answers with zeros: `72 hi lo` reads 16 bytes of RAM, and `73 mask n hi lo` records the next `n` events at `hi:lo` (`n` 0 stops). `ddc-record` drives them:
 
 ```powershell
 cargo run --release --manifest-path tools/flash-read/Cargo.toml --bin ddc-record -- devices/samsung-lu28r550uql/flash-read.conf --bus '\\.\DISPLAY2' run <addr> <events>
 ```
 
+One brightness read is about 25 events from a port alone, more with AUX.
+
 The logger sits at `FF55` in all 32 banks (159 of the 163 bytes no bank uses), the two subcommands in bank 3 after the reset patch.
 
-What is not known:
+Where the log goes:
 
-- **Where the log can go.** The code refers to RAM all over `A000`-`AFFF`, so no stretch large enough can be proven unused. After the flash, read it with `ddc-record ... peek A000 256` around some menu use and pick a stretch that stays zero. If it is in use after all, whatever owns it gets wrong values until the next power cycle, and a factory reset if those were saved as settings. The recorder is on for a few seconds at a time, and checks only that the address is in RAM below `AF00`.
-- Whether `AFF9`-`AFFD`, where it keeps its state, is free. Nothing in the firmware refers to it; `peek AFF0` before the first run shows whether it is zero.
-- How much the logger delays a port interrupt, about 125 instructions while on and 20 while off. Neither the CPU speed nor the tick is measured.
+- The monitor accepts `A100`-`AEFF`. Page `A0` is out because the interrupt routines save registers at `A000` and `A011` and put them back, so log bytes there would end up in hardware registers.
+- **No stretch large enough can be proven unused**: the code refers to RAM all over that range. `ddc-record` refuses memory that does not read as zeros. Read `A100`-`AEFF` first (`peek A100 224`), after some menu use. A stretch that is in use after all gets log bytes wherever its owner looks, including in pointers it may write through, until the next power cycle; anything it saves as a setting needs a factory reset.
+- The state is at `AFF9`-`AFFD`. Nothing in the firmware names those bytes, but two arrays in page `AF` are indexed by values nobody has bounded (they would reach it at index 48 and 100). `peek AFF0` after menu use shows whether they are zero.
+
+Also not known: how much the logger delays a port interrupt (about 125 instructions while recording and 20 otherwise; neither the CPU speed nor the tick is measured), how deep the stack gets (the hooks add up to 19 bytes of the 147), and whether reading the port's mask register has side effects.
 
 The way back is the same as below. If the new code crashes on DDC/CI traffic, unplug the video cable first.
 
