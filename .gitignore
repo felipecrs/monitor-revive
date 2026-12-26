@@ -16,6 +16,9 @@ vendor/
 *.gpr
 *.rep/
 
+# never committed: logs the tools write
+*.log
+
 # local tool state
 .claude/settings.local.json
 .claude/worktrees/

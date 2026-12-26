@@ -1,0 +1,17 @@
+[package]
+name = "monitor-remote"
+description = "Work a monitor's on-screen menu from the PC over DDC/CI, with a timestamped log of every press"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+eframe = "0.38.1"
+jiff = "1.1.1"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Devices_Display"] }
+
+[dev-dependencies]
+egui_kittest = { version = "0.38.1", features = ["wgpu", "eframe", "snapshot"] }

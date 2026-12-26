@@ -55,6 +55,16 @@ After the flash (2026-12-26), single brightness reads 250 ms apart failed 30 tim
 
 `pwsh -File tools/remote.ps1` puts the joystick on the keyboard: arrows and Enter drive the on-screen menu, Esc or q quits. It writes the values in [`remote.psd1`](remote.psd1) to the firmware's remote-key code, `0xE7`. All five keys, Enter and the four directions, work on the monitor (2026-12-25, as the owner saw). Holding a key is untried. Each press is preceded by a brightness read, which a working monitor often leaves unanswered, so the remote asks about every 100 ms for up to 5 s and sends the press at the first answer. Presses made meanwhile wait their turn and are sent in order. So a held key replays its repeats after it is let go, and Esc or q quits only when the presses before it are done. Picking another input in the menu moves the picture away, and the remote may not reach the monitor from there.
 
+`tools/monitor-remote` is the same joystick in a window, with a log of every press ([eframe](https://docs.rs/eframe/0.38.1)):
+
+```powershell
+cargo run --release --manifest-path tools/monitor-remote/Cargo.toml -- devices/samsung-lu28r550uql/remote.conf
+```
+
+Click the joystick or use the arrows and Enter. Esc or q quits at once, unlike `remote.ps1`; presses not yet sent are dropped and noted in the log. It writes only the values in [`remote.conf`](remote.conf), reads brightness before every write, gives up after 5 s and sends queued presses in order. A held key counts once. It unlocks the remote-key code at start and again whenever it has to reopen the monitor. Each press is shown with the time the window got it, each read with its error code, and when the write went out. The same lines are appended to `remote.log` next to the conf file (not committed). "Sent" means Windows accepted the write, not that the monitor got it. Tried only against a fake monitor (2026-12-26), so `tools/remote.ps1` stays until it has been used on the real one. The Linux side passes its tests and has not been tried on a monitor.
+
+In a video of `tools/remote.ps1` that the owner took on 2026-12-26, the first Down printed "sent" and the menu did not move until the next Down, 4 s later; "no answer yet" came up several times; and with "Menu" highlighted in the Function Key Guide, more Up presses did not open it. The [manual](https://downloadcenter.samsung.com/content/UM/202004/20200424093114575/BN46-01082A-Eng.pdf) says to press the direction again (p. 9) and that pressing Enter applies the selected item (p. 10). So a write that Windows accepts seems able to get lost, and whether a remote-key Up counts like the joystick's in the guide is not known.
+
 ### Slow to show a picture again
 
 While DDC/CI was hung, this monitor also stayed black long after the second one, after a graphics driver restart, after the screens were switched off and on, and after its output was disabled and re-enabled. When it was working, the same off and on brought both back together (2026-12-24, not timed).
