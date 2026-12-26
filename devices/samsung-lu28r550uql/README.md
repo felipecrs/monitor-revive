@@ -137,7 +137,7 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 
 ### A lead on the cause (not proven)
 
-Every broken reply counted on 2026-12-26 stopped right after the first byte, one way or the other ([the counts](#ddcci-stops-answering)). The port handler was read again with that in mind (static and emulated, 2026-12-26). Addresses are the DisplayPort one's (port 3, probably); the other five are the same code.
+Of the 41 broken replies counted on 2026-12-26, 33 stopped right after the first byte, one way or the other; the other 8 were the whole null message ([the counts](#ddcci-stops-answering)). The port handler was read again with that in mind (static and emulated, 2026-12-26). Addresses are the DisplayPort one's (port 3, probably); the other five are the same code.
 
 | Register | Use in the handler | Bits, matched to the older [NT68F62 datasheet](https://www.qdatasheet.com/pdf-html/55891/Novatek/41page/NT68F62.html) |
 | --- | --- | --- |
@@ -151,12 +151,11 @@ What the code shows:
 - From the first transfer on, no-ACK and STOP do not interrupt, so a transfer's STOP flag is still set when the next one starts.
 - So the handler's last step, `F095 = FF` on no-ACK or STOP (`00:137A`, `00:1387`), runs in the first interrupt of nearly every transfer, right after byte 1. It clears the send and receive flags too, served or not.
 - The byte loops clear a flag after touching the data register (`00:130F` then `00:1313`, `00:1326` then `00:132A`, `00:1343` then `00:1357`).
-- The first byte of a read does it the other way round (`00:12C4` then `00:12D1`). Replies start with the right byte, so clearing a flag does not release the clock with a stale byte.
-
-What explains a stop after byte 1 is the `FF` clear: it is the one step that only runs in that first interrupt. The loops' order can lose a flag at any byte, which would also stop transfers midway, and none did. A request cut after its first byte needs both when the handler runs a byte late.
+- The first byte of a read does it the other way round (`00:12C4` then `00:12D1`). Replies start with the right byte.
 
 Inferred, not proven:
 
+- The `FF` clear is what stops a transfer after byte 1. It is the one step that runs only in that first interrupt, while the loops' order would also stop transfers midway, and none did. It can only wipe a flag raised within about 10 instructions of the handler touching the data register, and a byte takes about 90 µs at 100 kHz, so the chip would have to ask for the next byte as the current one starts, or the handler run late. Neither the CPU speed nor the bus rate is measured.
 - A flag is raised once, when a byte moves. The NT68F62 datasheet says so for that older chip.
 - A lost flag leaves the port silent or holding the clock, and the bridge from AUX to I2C turns that into the repeated or `FF` bytes seen.
 - Port 3 is DisplayPort.
@@ -211,7 +210,7 @@ cargo run --release --manifest-path tools/fw-patch/Cargo.toml -- devices/samsung
 
 It writes `vendor/patched-ddc.bin`, 16-bit sum `0xBEC3`. On the stick the name is `M-R5528UGDA-0000.0[BEC3].bin`.
 
-Emulated (2026-12-26): each handler on a model of its registers, with the next byte's flag raised at every instruction boundary, then the interrupt served until the transfer ends. Wrong transfers in the DisplayPort handler (the other five differ by one at most):
+Emulated (2026-12-26): each handler on a model of its registers, with the next byte's flag raised at every instruction boundary, then the interrupt served until the transfer ends. Wrong transfers in the DisplayPort handler (the other five differ by one at most). The counts depend on the model; what matters is which are zero.
 
 | Case | Samsung's | only `1F` | only the new order | both |
 | --- | --- | --- | --- | --- |
@@ -221,16 +220,23 @@ Emulated (2026-12-26): each handler on a model of its registers, with the next b
 | read, a later byte | 28 | 28 | 0 | 0 |
 | write, a later byte | 27 | 27 | 0 | 0 |
 
-The first three rows fail the way the reads did: only `6E` sent, nothing or only `51` received.
+The first three rows fail the way the reads did: only `6E` sent, nothing or only `51` received. In emulation, the request cut after `51` needs both changes.
 
-One risk cannot be read out of the code. An earlier note called the new order not safe to flash, with no way back tested and the flags' behaviour assumed. Part of that is settled: the first byte of a read shows that clearing does not release the clock early. The rest is not. If a flag stays set for as long as its register is empty or full, instead of being raised once per byte, the new order garbles every transfer (emulated: a read gets `88 00 00 64 32 6E 02 10 00 00 F2`). Only the older chip's datasheet says it is raised once. The `1F` change has no such risk: emulated under both behaviours, it is never worse than Samsung's code.
+Two things about the chip cannot be read out of the code, and an earlier note called the new order not safe to flash partly for that:
 
-So right after a flash, read the brightness 20 times. If no reply is right, go back. If replies are right, count 300 reads again.
+- Clearing a flag must not release the clock before the data register is touched. The datasheet ties the release to the data register. The first byte of a read clears flag 6 only 3 instructions before it writes, and gets the right byte; the new loops leave 8 to 10, so this is weak evidence.
+- A flag must be raised once per byte. If it instead stays set for as long as its register is empty or full, the new order garbles every transfer (emulated: a read gets `88 00 00 64 32 6E 02 10 00 00 F2`). Only the older chip's datasheet says it is raised once.
 
-The way back is the USB update with a file that has neither change: `patched-dp-reset.bin` as `M-R5528UGDA-0000.0[0EC3].bin` (what runs now), or Samsung's as `M-R5528UGDA-0000.0[3978].bin`. The changed code runs only when a DDC port flags I2C traffic. With every video cable unplugged none does, so the menu and the USB update work as before, even if the handler is wrong (static). What could still close that way:
+The `1F` change has no such risk: emulated under both behaviours, it is never worse than Samsung's code.
 
-- The stick is not read with no video signal. The update question does appear then; reading a stick is untried.
-- A power cut during the update, if the board has one flash chip.
+So right after a flash, count 300 brightness reads 50 ms apart. Before it, 93 of 300 were good (2026-12-26). Go back if the count is clearly lower, not only if every reply is wrong.
+
+The way back is the USB update with a file that has neither change: `patched-dp-reset.bin` as `M-R5528UGDA-0000.0[0EC3].bin`, or Samsung's as `M-R5528UGDA-0000.0[3978].bin`. The changed code runs only when a DDC port flags I2C traffic (static). The EDID is served by hardware.
+
+- Safest: leave the video cable in and stop everything that sends DDC/CI (System Bridge, `tools/remote.ps1`, `tools/monitor-remote`, Power Display). There is a picture, and the changed code should not run.
+- With every video cable unplugged it does not run either, but whether a stick is read with no signal is untried. The update question does appear then.
+- Switching to HDMI does not help here: HDMI runs the changed handler too.
+- A power cut during any update can still leave a one-chip board dead.
 
 ### Updating it
 
