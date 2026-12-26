@@ -133,16 +133,10 @@ Without flashing, over DisplayPort: send only requests (exercises receiving) or 
 
 **Not tested, and not safe to flash yet.** Replugging, switching inputs and changing the menu's DisplayPort version all clear the hang, so the firmware should be able to do one of those by itself. The menu item "DisplayPort Ver." runs `bank02:85EE`, which drops hot-plug and reruns the DisplayPort setup. This patch calls it from the DDC timeout at `bank03:AB07`, after 10 timeouts in a row on port 3 with the receiver on and the monitor not in standby, then not again until a DisplayPort request completes. HDMI never triggers it.
 
-| File offset | Old | New |
-| --- | --- | --- |
-| `0x3AB07` | `02 AB AD` | `02 BF 50` |
-| `0x3AB6D` | `C2 54 78 60` | `12 BF 83 00` |
-| `0x3BF50` | `FF` (66 bytes, unused space) | the block below |
+The bytes are in [`patch-dp-reset.conf`](patch-dp-reset.conf). [`tools/fw-patch`](../../tools/fw-patch/src/main.rs) applies them to the stock file in `vendor/`, checks the old bytes and both sums, and writes `vendor/patched-dp-reset.bin`, a name the updater does not accept (run on 2026-12-26):
 
-```
-78 65 B6 03 2B 90 F0 2D E0 30 E7 24 90 D5 70 E0 54 0F 70 1C 90 AF F8 E0 B4 0A 00 50 13 04 F0 B4 0A 0E
-C2 54 12 4A F1 7D F4 7C 01 7F 03 12 3A FB 02 AB AD
-78 65 B6 03 05 90 AF F8 E4 F0 C2 54 78 60 22
+```powershell
+cargo run --release --manifest-path tools/fw-patch/Cargo.toml -- devices/samsung-lu28r550uql/patch-dp-reset.conf
 ```
 
 To make the reset come after about 1 s instead of about 10 s, the timeout could be cut from 1000 to 100 (file offset `0x3AAE2`, `E8 FC E4` to `64 E4 FC`). Those bytes are checked, but the longest real request is not measured, so it is not part of the patch.
@@ -160,7 +154,7 @@ A raw EDID read (address `0xA0`, the `edid` stage of `tools/flash-read`) works w
 
 ### Updating it
 
-From the manual (p. 13): put the `.bin` alone in the root of a FAT32 USB stick, plug it into SERVICE, and with the screen on press the joystick, then hold it down about 5 s and choose Yes. The manual says an interrupted update returns to the previous version. The joystick can do this; a way to start it from the PC would be a bonus.
+From the manual (p. 13 and 14): put the `.bin` alone in the root of a FAT32 USB stick and plug it into SERVICE. With the screen on, press the joystick for the Function Key Guide, "press and hold the JOG button down" about 5 s, and choose Yes twice. The second question names the installed and the new version. The manual says an interrupted update "in general" returns to the previous version. The joystick can do this; a way to start it from the PC would be a bonus.
 
 In the decompiled code (2026-12-24, none of it tested):
 
@@ -174,11 +168,30 @@ In the decompiled code (2026-12-24, none of it tested):
 
 ### Before any flash
 
-1. Open the monitor and confirm there are two flash chips.
-2. Read both with a 3.3 V programmer and keep the dumps in `vendor/`.
-3. To rescue a bad flash: erase the 4 KiB at `0xE000` of chip 1 to boot chip 1, write `DUALFW` at `0xEFF0` to boot chip 2, or write a dump back.
+Decided on 2026-12-26: the owner will not open the monitor. So there is no flash programmer and no copy of both chips, and new firmware goes in the way Samsung's does, from a USB stick.
 
-No patched or renamed file goes on the monitor before this. The coprocessor reaches the flash through an I2C programming mode: ten START-STOP pulses, then the address bytes `04`, `34`, `06`, `36`, twice (`cop:75FE`, an offset in its program), then commands to `0x6E`, one of which passes raw SPI through (`cop:662A`). If DisplayPort or HDMI reaches that mode too, the flash could be read and rescued without opening the monitor. [`tools/flash-read`](../../tools/flash-read/README.md) tries that, reading only. Its programming mode has not been tried on the monitor, it reads only the flash chip that is selected, and Windows cannot send the sequence exactly. No public tool for this mode was found (GitHub and web search, 2026-12-24), and trying it probably stops the monitor's CPU until it is reset.
+[AGENTS.md](../../AGENTS.md) still allows no flash until a way back has been tested. Without opening, the only one it accepts is the programming mode over the video cable (below), which is untested. So steps 4 and 5 are blocked until that can write, unless the owner changes the rule for this monitor.
+
+Safest first. Steps 1 to 3 change nothing in the flash, and nothing here has been done.
+
+1. **Is the update prompt there with no video cable?** Leave the USB stick out, so nothing can be flashed. With the cable in, press the joystick for the Function Key Guide, push it down and hold about 5 s, and answer No to the question about updating via USB. Then unplug every video cable and try again. With no signal the manual describes only a reduced guide (p. 11), so this may fail. If the monitor turns off instead, press the joystick to turn it on.
+2. **Does the reset the patch uses clear a hang?** Next time it hangs, change "DisplayPort Ver." in the menu, then probe. If DDC/CI stays dead, the patch is no use.
+3. **Does the video cable reach the flash?** [`tools/flash-read`](../../tools/flash-read/README.md): `probe`, `id`, then `dump`. Needs a yes: it is unknown traffic and probably stops the monitor until its power is unplugged.
+4. **Samsung's own file over USB.** A real flash, with a yes for this one. Put it on the stick as `M-R5528UGDA-0000.0[3978].bin`, with no other `.bin`: the updater takes only a version newer than the installed one, or `0000.0`. This tries the name and the path on this monitor with a file known to be good.
+5. **The patched file**, only after 1 to 4 and with its own yes, as `M-R5528UGDA-0000.0[1526].bin`.
+
+Ways back without opening, neither tested:
+
+- The USB update again, with Samsung's file. The monitor has to start, reach the menu and read the stick. None of the patch's code runs with the video cables unplugged (static), so a logic bug in it could be undone this way if step 1 works.
+- The programming mode over the video cable, if step 3 answers. Only this one might reach a monitor that no longer starts, and a tool that writes through it would still have to be built.
+
+What would leave the monitor dead for good:
+
+- A firmware that does not start or cannot reach the menu, if the programming mode is out of reach. The boot code checks nothing.
+- A write that goes wrong silently. The updater sums what it reads from the stick and never reads the flash back, so this holds for Samsung's file too.
+- A power cut during an update, if the board has one flash chip and not the two the code expects. That cannot be checked without opening.
+
+The programming mode is what the coprocessor uses on the flash: ten START-STOP pulses, then the address bytes `04`, `34`, `06`, `36`, twice (`cop:75FE`, an offset in its program), then commands to `0x6E`, one of which passes raw SPI through (`cop:662A`). `flash-read` only reads, and only the chip that is selected. Windows cannot send the entry exactly; a Raspberry Pi on the DDC pins of an HDMI cable could. No public tool for this mode was found (GitHub and web search, 2026-12-24).
 
 ## Leads
 

@@ -1,0 +1,10 @@
+[package]
+name = "fw-patch"
+description = "Build a patched monitor firmware file from the stock one and check its sum"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Standard library only, on purpose: nothing is downloaded.
+[dependencies]

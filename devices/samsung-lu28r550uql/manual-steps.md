@@ -8,10 +8,11 @@ Every point where the work stopped and waited for someone's hands, and how a too
 | 2 | Restart the graphics driver | Win+Ctrl+Shift+B | run the probe after the screens come back | The Samsung stayed black for a long time (2026-12-24) |
 | 3 | DDC/CI stopped answering | Unplug the DisplayPort cable at either end, wait 5 s, plug it back | the monitor's PnP "last arrival date" moves forward, then the probe reads | Fixed it every time on 2026-12-24. A software way to reset the link is wanted |
 | 4 | Reset the monitor | Unplug its power for 10 s | same as 3 | Not needed so far |
-| 5 | Update the firmware by USB | FAT32 stick in SERVICE, then the joystick | not known yet | |
+| 5 | Update the firmware by USB, only after a yes for that flash | FAT32 stick in SERVICE with one `.bin`, named as in the README; then the joystick | not known yet | |
 | 6 | Flash approval | The user says yes to each flash | an explicit yes in chat | |
 | 7 | Screens-off test | Nothing, but every screen goes black: say so and wait for a yes first | the probe that `tools/screens-off.ps1` runs after waking | The second screen went black without warning (2026-12-24) |
-| 8 | Back up the flash, needed before any flash | Open the monitor, read the flash chips with a 3.3 V programmer | two identical reads of each chip in `vendor/` | Not done yet |
+| 8 | Read the flash over the video cable, needed before any flash | A yes to run `tools/flash-read`, then unplug the monitor's power for 10 s. Opening the monitor is ruled out (2026-12-26) | the dump in `vendor/` | Not tried |
 | 9 | Clear a hang without touching cables | Joystick: input to HDMI, then back to DisplayPort | the "last arrival date" moves, then the probe reads | With nothing on HDMI the screen stays black and the way back is hard to find (2026-12-24) |
 | 10 | Clear a hang from the monitor's menu | Joystick: change the DisplayPort version (1.1 or 1.2), no cables touched | the "last arrival date" moves, then the probe reads | The menu is slow while hung. Reported by the owner, not probed (2026-12-24) |
 | 11 | Take the KVM switch out of the path | Cable the PC's DisplayPort straight to the monitor | the monitor's "last arrival date" moves | The screen stayed black and blinked an odd colour at a joystick press; after a power cycle it sat on HDMI 1 and ignored input changes for a while, then came back (2026-12-24) |
+| 12 | See if the update prompt shows with no video cable | No USB stick. Unplug the video cables, hold the joystick down about 5 s in the Function Key Guide, answer No | no PC can see it: the person says what appeared | Not done yet |

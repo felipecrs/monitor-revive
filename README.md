@@ -33,7 +33,7 @@ tools/                      scripts and tools
 pwsh -File tools/ddc-probe.ps1
 ```
 
-`tools/ddc-set.ps1` reads or writes one value, `tools/remote.ps1` works a monitor's menu from the keyboard, `tools/ddc-watch.ps1` notes when a monitor stops answering, and `tools/screens-off.ps1` turns every screen off and on to reproduce faults. [`tools/flash-read`](tools/flash-read/README.md) reads a monitor's flash through the video cable; it has not been tried on a monitor yet.
+`tools/ddc-set.ps1` reads or writes one value, `tools/remote.ps1` works a monitor's menu from the keyboard, `tools/fw-patch` builds a patched firmware file, `tools/ddc-watch.ps1` notes when a monitor stops answering, and `tools/screens-off.ps1` turns every screen off and on to reproduce faults. [`tools/flash-read`](tools/flash-read/README.md) reads a monitor's flash through the video cable; it has not been tried on a monitor yet.
 
 `tools/ghidra/` decompiles banked 8051 firmware with [Ghidra](https://github.com/NationalSecurityAgency/ghidra).
 
