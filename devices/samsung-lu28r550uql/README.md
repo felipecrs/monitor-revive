@@ -7,7 +7,7 @@ Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change
 - EDID `SAM1015`, name `LU28R55`, made week 16/2023. That is with the menu's DisplayPort version at 1.1; at 1.2 it reports `SAM1016` (2026-12-24).
 - Ports: HDMI 1, HDMI 2, DisplayPort, SERVICE (USB, for updates), 19 V DC ([manual](https://downloadcenter.samsung.com/content/UM/202004/20200424093114575/BN46-01082A-Eng.pdf), p. 13).
 - Tested from Windows 11, GeForce RTX 3060 Ti, driver 32.0.16.2147, over DisplayPort.
-- **Until the evening of 2026-12-24 a KVM switch sat between the PC and this monitor**, unnoticed while measuring. Everything below went through it unless it says otherwise. Since then the cable goes straight from the graphics card.
+- **Until the evening of 2026-12-24 a KVM switch sat between the PC and this monitor**, unnoticed while measuring. Everything below went through it unless it says otherwise. The cable then went straight from the graphics card. On 2026-12-26 the owner said it goes through the KVM again (when it went back is not recorded), so the [test build's measurements](#what-the-test-build-measured) went through it.
 - At about 01:57 on 2026-12-26 the owner moved it to another of the card's DisplayPort outputs, swapping with the second monitor (the one behind the KVM), to see whether the port matters. Brightness read three times right after. It hung there too, about 44 minutes after the move: `tools/ddc-watch.ps1`, reading brightness once a minute with the PC in use, saw two single unanswered reads and then three in a row. So the first output was not the cause. The menu lagged during that hang, so it is the kind [the patch](#the-patch) looks for.
 - On 2026-12-26 [the patch](#the-patch) was flashed. Everything under Faults was measured before that, on Samsung's firmware.
 
@@ -316,7 +316,7 @@ The measurement switched the recorder with `C3 73` before each read, from a scri
 
 ### The test build
 
-Built and emulated (2026-12-26), **not flashed**. The [recorder](#what-the-recorder-showed) showed that a slower port 3 interrupt cuts the first-byte stalls, but not why. This build has three switches that the PC sets while the monitor runs, so each candidate fix can be measured on one firmware.
+Built, emulated, then flashed by USB (2026-12-26); [what it measured](#what-the-test-build-measured) is below. The [recorder](#what-the-recorder-showed) showed that a slower port 3 interrupt cuts the first-byte stalls, but not why. This build has three switches that the PC sets while the monitor runs, so each candidate fix can be measured on one firmware.
 
 [`patch-test.conf`](patch-test.conf) is [the patch](#the-patch) plus the switches. `fw-patch` writes `vendor/patched-test.bin`, 16-bit sum `0xC84B`; on the stick it is `M-R5528UGDA-0000.0[C84B].bin`. It replaces the recorder: `run` and `log` do not work on it, `peek` does.
 
@@ -341,6 +341,39 @@ cargo run --release --manifest-path tools/flash-read/Cargo.toml --bin ddc-record
 Measure `one` by itself and last (`bench 10 0,0,0 0,0,1`), since it may stop DDC/CI. `bench` reads brightness, contrast and firmware level in turn, 10 times under each `in,data,one`, 10 rounds, and counts the outcomes. With no setting it counts on any firmware, for a before and after. `trace <setting>` logs one read. Underneath is `C3 74 in data one log`, where `log` is `5A` to start a log and 0 to stop it.
 
 The way back is [the same as for any flash](#before-any-flash). If the new code misbehaves on DDC/CI traffic, unplug the video cable first.
+
+### What the test build measured
+
+All on 2026-12-26, over DisplayPort through NVAPI and the KVM: `bench`, single reads of brightness, contrast and firmware level, 50 ms after the request. The rate drifts, so compare within a run (a column). Good reads:
+
+| `in` (wait) | Run 1 | Run 2 | Run 3 | Run 4 |
+| --- | --- | --- | --- | --- |
+| 0 | 41 of 240 (17%) | 27 of 180 (15%) | 39 of 270 (14%) | 22 of 120 (18%) |
+| 15 | | | 39 of 250 (16%) | |
+| 30 | | | 117 of 300 (39%) | |
+| 40 | | 87 of 200 (44%) | | |
+| 45 | | | 91 of 260 (35%) | |
+| 50 | | | | 43 of 100 (43%) |
+| 60 | | | 159 of 250 (64%) | 81 of 150 (54%) |
+| 70 | | | | 71 of 130 (55%) |
+| 85 | | | | 63 of 110 (57%) |
+| 100 | | 62 of 190 (33%) | | |
+| 110 | | | | 72 of 140 (51%) |
+
+- From `in` 60 up, first-byte-only replies (`6E 6E 6E`) drop from about 12% to 3% and read errors from about 60% to 25 to 40%. Null messages do not drop.
+- `200,0,0`: the monitor all but stopped answering (1 of 30 reads good) until the switches were set back.
+- `data` 40: not one reply came back under it, the one to the command that set it included (20 tries).
+- `one`: the command that set it was never confirmed in two rounds, and the owner saw the screen go black twice during that run, most likely [the patch](#the-patch)'s DisplayPort reset (not verified). It was not tried again.
+
+The bus also dropped out now and then, under every setting, for a second or more.
+
+### The wait
+
+Built and emulated (2026-12-26), **not flashed**. [`patch-wait.conf`](patch-wait.conf) is [the test build](#the-test-build) with a wait of 70 loops on from boot. `fw-patch` writes `vendor/patched-wait.bin`, 16-bit sum `0x702B`; on the stick it is `M-R5528UGDA-0000.0[702B].bin`.
+
+`ddc-record` works on it as on the test build, with one difference: `in` = 0 means the 70 loops, and `1,0,0` is close to Samsung's timing.
+
+It helps and does not cure: with 70 set from the PC, 55% of single reads were good against 14 to 18% with none, so a program still has to retry, and the second monitor gets 240 of 240. Not checked: this file on the monitor, where the 70 comes from the firmware and not from the PC.
 
 ### Updating it
 

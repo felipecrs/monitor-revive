@@ -23,11 +23,12 @@ const USAGE: &str = "usage: ddc-record <device.conf> --bus <bus> <command>
   log <addr> <events>           stop, and print that log again
 On the test build, a <setting> is in,data,one: wait <in> (0-255) as the DisplayPort interrupt
 starts, wait <data> (0-255) before each byte, and one byte per interrupt if <one> is 1.
-  set <setting>                 set the switches; 0,0,0 behaves as Samsung does
+  set <setting>                 set the switches; 0,0,0 is the firmware as it boots
   trace <setting>               read the brightness once under <setting> and print the log of it;
                                 --reuse if the log's memory holds an earlier one
   bench <rounds> [<setting>...] read 10 times under each setting, <rounds> times, and count what
-                                came back; without settings, count on any firmware
+                                came back, skipping a setting the monitor does not confirm;
+                                without settings, count on any firmware
 trace and bench set the switches to 0,0,0 when they end. If one is interrupted, run set 0,0,0, or
 unplug the monitor's power.
 <bus> is a display name such as \\\\.\\DISPLAY1 on Windows, /dev/i2c-N on Linux.
@@ -76,7 +77,8 @@ fn c3(bus: &mut dyn Bus, data: &[u8], fresh: impl Fn(&[u8]) -> bool) -> Result<V
     for _ in 0..10 {
         if let Err(e) = bus.transfer(DDC, &frame(data), &mut []) {
             error = e;
-            sleep(Duration::from_millis(100));
+            // The monitor can leave the bus unusable for more than a second.
+            sleep(Duration::from_secs(1));
             continue;
         }
         sleep(Duration::from_millis(50));
@@ -268,6 +270,8 @@ fn trace(bus: &mut dyn Bus, set: Setting, reuse: bool) -> Result<(), String> {
 fn bench(bus: &mut dyn Bus, rounds: usize, settings: &[Setting]) -> Result<(), String> {
     let runs = settings.len().max(1);
     let mut counts = vec![[0_u32; KINDS.len()]; runs];
+    let mut skipped = vec![0_u32; runs];
+    let mut skipped_in_a_row = 0;
     let mut result = Ok(());
     // Brightness, contrast and firmware level in turn, so that a request that got lost, or two in a
     // row, reads as "stale".
@@ -275,11 +279,21 @@ fn bench(bus: &mut dyn Bus, rounds: usize, settings: &[Setting]) -> Result<(), S
     'rounds: for round in 0..rounds {
         for i in 0..runs {
             let i = (i + round) % runs;
-            if let Some(&set) = settings.get(i)
-                && let Err(e) = switches(bus, set, 0)
-            {
-                result = Err(e);
-                break 'rounds;
+            if let Some(&set) = settings.get(i) {
+                if let Err(e) = switches(bus, set, 0) {
+                    // Which switches these reads would fall under is not known: leave them out.
+                    // The bus drops out now and then under any of them.
+                    eprintln!("{set:?} not confirmed: {e}");
+                    skipped[i] += 1;
+                    skipped_in_a_row += 1;
+                    // six in a row is over a minute with no answer
+                    if skipped_in_a_row == 6 {
+                        result = Err(e);
+                        break 'rounds;
+                    }
+                    continue;
+                }
+                skipped_in_a_row = 0;
             }
             for code in codes.by_ref().take(10) {
                 sleep(Duration::from_millis(100));
@@ -289,12 +303,19 @@ fn bench(bus: &mut dyn Bus, rounds: usize, settings: &[Setting]) -> Result<(), S
         eprintln!("round {} of {rounds}", round + 1);
     }
     // Printed even when a setting stopped DDC/CI half way.
-    println!("in,data,one  {}", KINDS.map(|k| format!("{k:>9}")).concat());
+    println!(
+        "in,data,one  {}  skipped",
+        KINDS.map(|k| format!("{k:>9}")).concat()
+    );
     for (i, count) in counts.iter().enumerate() {
         let name = settings
             .get(i)
             .map_or("as it is".into(), |[i, d, o]| format!("{i},{d},{o}"));
-        println!("{name:<13}{}", count.map(|c| format!("{c:>9}")).concat());
+        println!(
+            "{name:<13}{}{:>9}",
+            count.map(|c| format!("{c:>9}")).concat(),
+            skipped[i]
+        );
     }
     result
 }
@@ -450,6 +471,8 @@ mod tests {
         lose_next_request: bool,
         /// Stock firmware: the added subcommands answer zeros.
         stock: bool,
+        /// A wait on entry that the test build does not confirm.
+        refuse: Option<u8>,
     }
 
     impl Bus for Monitor {
@@ -472,7 +495,7 @@ mod tests {
             reply[..4].copy_from_slice(&[DDC, 0x94, data[0], data[1]]);
             if self.stock {
                 // zeros
-            } else if data[1] == 0x74 {
+            } else if data[1] == 0x74 && Some(data[2]) != self.refuse {
                 reply[4] = 8; // bytes logged
                 reply[5..9].copy_from_slice(&data[2..6]);
                 reply[9..12].copy_from_slice(&[0xA6, 0x00, 0x7C]);
@@ -516,6 +539,7 @@ mod tests {
             reply: [0; 23],
             lose_next_request: false,
             stock: false,
+            refuse: None,
         };
         assert_eq!(
             switches(&mut bus, [9, 8, 1], WAITING),
@@ -556,12 +580,25 @@ mod tests {
     }
 
     #[test]
+    fn bench_carries_on_past_a_setting_that_is_not_confirmed() {
+        let mut bus = Monitor {
+            ram: Vec::new(),
+            reply: [0; 23],
+            lose_next_request: false,
+            stock: false,
+            refuse: Some(9),
+        };
+        assert_eq!(bench(&mut bus, 1, &[[9, 0, 0], OFF]), Ok(()));
+    }
+
+    #[test]
     fn a_lost_request_is_sent_again() {
         let mut bus = Monitor {
             ram: (0..64).collect(),
             reply: [0; 23],
             lose_next_request: false,
             stock: false,
+            refuse: None,
         };
         assert_eq!(row(&mut bus, 0xA600).unwrap()[..2], [0, 1]);
         // The reply to the row above is still there: it must not pass for the next row.
