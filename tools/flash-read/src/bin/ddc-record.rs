@@ -1,7 +1,10 @@
-//! Drive the recorder firmware (devices/samsung-lu28r550uql/patch-recorder.conf) over DDC/CI.
+//! Drive the recorder and test firmware (devices/samsung-lu28r550uql/patch-recorder.conf and
+//! patch-test.conf) over DDC/CI.
 //!
-//! The recorder adds two subcommands to Samsung's factory command C3: 72 reads 16 bytes of RAM, 73
-//! starts and stops a log of what the DDC ports do. Stock firmware answers both with zeros.
+//! Both add subcommands to Samsung's factory command C3: 72 reads 16 bytes of RAM. The recorder has
+//! 73, which starts and stops a log of what the DDC ports do. The test build has 74, which sets three
+//! switches on the DisplayPort handler and starts and stops its log. Stock firmware answers all of
+//! them with zeros.
 
 #[cfg(target_os = "linux")]
 use flash_read::linux;
@@ -18,6 +21,12 @@ const USAGE: &str = "usage: ddc-record <device.conf> --bus <bus> <command>
                                 log up to <events> events at <addr>, 9 bytes each, while reading
                                 the brightness <probes> times (default 3), then print the log
   log <addr> <events>           stop, and print that log again
+On the test build, a <setting> is in,data,one: wait <in> (0-255) as the DisplayPort interrupt
+starts, wait <data> (0-255) before each byte, and one byte per interrupt if <one> is 1.
+  set <setting>                 set the switches; 0,0,0 behaves as Samsung does
+  trace <setting>               read the brightness once under <setting> and print the log of it
+  bench <rounds> <setting>...   read the brightness 10 times under each setting, <rounds> times
+trace and bench leave the switches at 0,0,0. Unplugging the monitor's power clears them too.
 <bus> is a display name such as \\\\.\\DISPLAY1 on Windows, /dev/i2c-N on Linux.
 <addr> is hex, from A100, and must be memory that reads as zeros: --reuse takes it anyway, for
 one that holds an earlier log. <mask> is hex, the sources to log: 01, 02, 04 the three ports, 08
@@ -28,6 +37,10 @@ const DDC: u8 = 0x6E;
 const ENTRY: usize = 9;
 const ALL_SOURCES: u8 = 0x3F;
 const WAITING: u8 = 0x5A;
+
+/// The test build's switches: wait on entry, wait per byte, one byte per interrupt.
+type Setting = [u8; 3];
+const OFF: Setting = [0; 3];
 
 fn frame(data: &[u8]) -> Vec<u8> {
     let mut frame = vec![0x51, 0x80 | data.len() as u8];
@@ -81,7 +94,7 @@ fn c3(bus: &mut dyn Bus, data: &[u8], fresh: impl Fn(&[u8]) -> bool) -> Result<V
         }
     }
     Err(format!(
-        "{}: {error}. Is the recorder firmware on this monitor, and {data:02X?} within its RAM?",
+        "{}: {error}. Is the recorder or test firmware on this monitor, and {data:02X?} right for it?",
         hex(data)
     ))
 }
@@ -142,18 +155,122 @@ fn print_log(bus: &mut dyn Bus, addr: u16, events: u8) -> Result<(), String> {
     Ok(())
 }
 
-/// One brightness read, the way any program does it.
-fn probe(bus: &mut dyn Bus) -> String {
-    if let Err(e) = bus.transfer(DDC, &frame(&[0x01, 0x10]), &mut []) {
-        return format!("request failed: {e}");
-    }
+/// One brightness read, the way any program does it: the reply, or why there is none.
+fn brightness(bus: &mut dyn Bus) -> Result<[u8; 11], String> {
+    bus.transfer(DDC, &frame(&[0x01, 0x10]), &mut [])
+        .map_err(|e| format!("request failed: {e}"))?;
     sleep(Duration::from_millis(50));
     let mut reply = [0; 11];
-    match bus.transfer(DDC, &[], &mut reply) {
-        Ok(()) if valid(&reply) && reply[2] == 2 => format!("good    {}", hex(&reply)),
-        Ok(()) => format!("broken  {}", hex(&reply)),
-        Err(e) => format!("read failed: {e}"),
+    bus.transfer(DDC, &[], &mut reply)
+        .map_err(|e| format!("read failed: {e}"))?;
+    Ok(reply)
+}
+
+/// What `bench` counts, in the order `kind` numbers them.
+const KINDS: [&str; 5] = ["good", "6E 6E 6E", "null", "other", "no read"];
+
+fn kind(got: &Result<[u8; 11], String>) -> usize {
+    match got {
+        Ok(r) if valid(r) && r[2] == 2 => 0,
+        Ok(r) if r[..3] == [DDC; 3] => 1,
+        Ok(r) if r[..3] == [DDC, 0x80, 0xBE] => 2,
+        Ok(_) => 3,
+        Err(_) => 4,
     }
+}
+
+fn probe(bus: &mut dyn Bus) -> String {
+    let got = brightness(bus);
+    match &got {
+        Ok(r) if kind(&got) == 0 => format!("good    {}", hex(r)),
+        Ok(r) => format!("broken  {}", hex(r)),
+        Err(e) => e.clone(),
+    }
+}
+
+/// Set the test build's switches. `log` is WAITING to start a new log, 0 to stop it. Returns the
+/// bytes logged so far and where the log is.
+fn switches(bus: &mut dyn Bus, set: Setting, log: u8) -> Result<(u8, u16), String> {
+    let data = [0xC3, 0x74, set[0], set[1], set[2], log];
+    let reply = c3(bus, &data, |r| r[5..9] == data[2..])?;
+    Ok((reply[4], u16::from_be_bytes([reply[9], reply[10]])))
+}
+
+/// Run `work`, then put the switches back, whether or not it failed.
+fn then_off(
+    bus: &mut dyn Bus,
+    work: impl FnOnce(&mut dyn Bus) -> Result<(), String>,
+) -> Result<(), String> {
+    let done = work(bus);
+    let off = switches(bus, OFF, 0).map_err(|e| {
+        format!("{e}\nThe switches may still be on: unplug the monitor's power for 10 seconds.")
+    });
+    done.and(off.map(drop))
+}
+
+/// One brightness read under `set`, and what the DisplayPort handler did during it.
+fn trace(bus: &mut dyn Bus, set: Setting) -> Result<(), String> {
+    switches(bus, set, WAITING)?;
+    sleep(Duration::from_millis(200));
+    println!("{}", probe(bus));
+    sleep(Duration::from_millis(200));
+    // Stopped with the switches off, so that reading the log back does not depend on them.
+    let (used, at) = switches(bus, OFF, 0)?;
+    println!(
+        "in/out of an interrupt; 'next' byte of the reply to send, bytes 'got' of the request"
+    );
+    for (n, e) in ram(bus, at, used.into())?
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+    {
+        println!(
+            "{n:>2}  {:<3} flags {:02X} status {:02X}  next {:>2} got {:>2}",
+            if e[2] & 0x80 == 0 { "in" } else { "out" },
+            e[0],
+            e[1],
+            e[2] & 0x7F,
+            e[3]
+        );
+    }
+    Ok(())
+}
+
+/// Read the brightness 10 times under each setting, `rounds` times over, and count the outcomes. The
+/// settings take turns, in a different order each round, so that a change in the bus falls on all.
+fn bench(bus: &mut dyn Bus, rounds: usize, settings: &[Setting]) -> Result<(), String> {
+    let mut counts = vec![[0_u32; KINDS.len()]; settings.len()];
+    for round in 0..rounds {
+        for i in 0..settings.len() {
+            let i = (i + round) % settings.len();
+            switches(bus, settings[i], 0)?;
+            for _ in 0..10 {
+                sleep(Duration::from_millis(100));
+                counts[i][kind(&brightness(bus))] += 1;
+            }
+        }
+        eprintln!("round {} of {rounds}", round + 1);
+    }
+    println!("in,data,one  {}", KINDS.map(|k| format!("{k:>9}")).concat());
+    for ([i, d, o], count) in settings.iter().zip(counts) {
+        println!(
+            "{:<13}{}",
+            format!("{i},{d},{o}"),
+            count.map(|c| format!("{c:>9}")).concat()
+        );
+    }
+    Ok(())
+}
+
+fn setting(text: &str) -> Result<Setting, String> {
+    text.split(',')
+        .map(|n| n.parse())
+        .collect::<Result<Vec<u8>, _>>()
+        .ok()
+        .and_then(|n| Setting::try_from(n).ok())
+        .filter(|s| s[2] <= 1)
+        .ok_or_else(|| format!("{text}: a setting is in,data,one, as in 0,0,0"))
 }
 
 fn describe(e: &[u8]) -> String {
@@ -188,16 +305,9 @@ fn run() -> Result<(), String> {
     let bus_name = args.remove(i + 1);
     args.remove(i);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let [conf, command, addr, ref rest @ ..] = args[..] else {
+    let [conf, command, ref rest @ ..] = args[..] else {
         return Err(USAGE.into());
     };
-    let addr = u16::from_str_radix(addr, 16).map_err(|_| USAGE)?;
-    // The last of `run`'s numbers is the mask, in hex.
-    let numbers = rest
-        .iter()
-        .enumerate()
-        .map(|(i, n)| u16::from_str_radix(n, if i == 2 { 16 } else { 10 }).map_err(|_| USAGE))
-        .collect::<Result<Vec<_>, _>>()?;
     let text = std::fs::read_to_string(conf).map_err(|e| format!("{conf}: {e}"))?;
     let dev = Device::parse(&text).map_err(|e| format!("{conf}: {e}"))?;
 
@@ -208,6 +318,38 @@ fn run() -> Result<(), String> {
     // C3 is a factory command: send it to nothing but the monitor it was read on.
     isp::check_monitor(&mut bus, &dev)?;
 
+    match (command, rest) {
+        ("set", &[s]) => {
+            let [i, d, o] = setting(s)?;
+            switches(&mut bus, [i, d, o], 0)?;
+            println!("switches: in {i}, data {d}, one {o}");
+            return Ok(());
+        }
+        ("trace", &[s]) => {
+            let s = setting(s)?;
+            return then_off(&mut bus, |bus| trace(bus, s));
+        }
+        ("bench", &[rounds, ref list @ ..]) if !list.is_empty() => {
+            let rounds = rounds.parse().map_err(|_| USAGE)?;
+            let list = list
+                .iter()
+                .map(|s| setting(s))
+                .collect::<Result<Vec<_>, _>>()?;
+            return then_off(&mut bus, |bus| bench(bus, rounds, &list));
+        }
+        _ => {}
+    }
+
+    let &[addr, ref rest @ ..] = rest else {
+        return Err(USAGE.into());
+    };
+    let addr = u16::from_str_radix(addr, 16).map_err(|_| USAGE)?;
+    // The last of `run`'s numbers is the mask, in hex.
+    let numbers = rest
+        .iter()
+        .enumerate()
+        .map(|(i, n)| u16::from_str_radix(n, if i == 2 { 16 } else { 10 }).map_err(|_| USAGE))
+        .collect::<Result<Vec<_>, _>>()?;
     let events = |n: u16| u8::try_from(n).map_err(|_| "at most 255 events".to_string());
     match (command, &numbers[..]) {
         ("peek", rows @ ([] | [_])) => {
@@ -262,7 +404,7 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    /// The recorder's two commands, over memory that starts at A600.
+    /// The added commands, over memory that starts at A600.
     struct Monitor {
         ram: Vec<u8>,
         reply: [u8; 23],
@@ -281,7 +423,11 @@ mod tests {
             let data = &write[2..write.len() - 1];
             let mut reply = [0; 23];
             reply[..4].copy_from_slice(&[DDC, 0x94, data[0], data[1]]);
-            if data[1] == 0x72 {
+            if data[1] == 0x74 {
+                reply[4] = 8; // bytes logged
+                reply[5..9].copy_from_slice(&data[2..6]);
+                reply[9..11].copy_from_slice(&[0xA6, 0x00]);
+            } else if data[1] == 0x72 {
                 let at = usize::from(u16::from_be_bytes([data[2], data[3]]) & 0xFFF0) - 0xA600;
                 reply[4..20].copy_from_slice(&self.ram[at..at + 16]);
                 reply[20..22].copy_from_slice(&[data[2], data[3] & 0xF0]);
@@ -312,6 +458,41 @@ mod tests {
         assert!(valid(&reply));
         reply[9] ^= 1;
         assert!(!valid(&reply));
+    }
+
+    #[test]
+    fn switches_are_confirmed_by_their_echo() {
+        let mut bus = Monitor {
+            ram: (0..64).collect(),
+            reply: [0; 23],
+            lose_next_request: false,
+        };
+        assert_eq!(switches(&mut bus, [9, 8, 1], WAITING), Ok((8, 0xA600)));
+        // The reply to that one is still there: it must not pass for the switches being off.
+        bus.lose_next_request = true;
+        assert_eq!(switches(&mut bus, OFF, 0), Ok((8, 0xA600)));
+        assert_eq!(bus.reply[5..9], [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn outcomes_and_settings_are_told_apart() {
+        let read = |bytes: [u8; 3]| {
+            let mut reply = [0x6E; 11];
+            reply[..3].copy_from_slice(&bytes);
+            kind(&Ok(reply))
+        };
+        let good = [
+            0x6E, 0x88, 0x02, 0x00, 0x10, 0x00, 0x00, 0x64, 0x00, 0x32, 0xF2,
+        ];
+        assert_eq!(kind(&Ok(good)), 0);
+        assert_eq!(read([0x6E, 0x6E, 0x6E]), 1);
+        assert_eq!(read([0x6E, 0x80, 0xBE]), 2);
+        assert_eq!(read([0x6E, 0x88, 0x02]), 3);
+        assert_eq!(kind(&Err("read failed".into())), 4);
+        assert_eq!(setting("200,0,1"), Ok([200, 0, 1]));
+        for bad in ["0,0", "0,0,2", "256,0,0", "0,0,0,0", ""] {
+            assert!(setting(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

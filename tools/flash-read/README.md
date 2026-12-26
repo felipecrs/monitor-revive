@@ -67,4 +67,4 @@ The exit sequence is sent on errors and Ctrl+C. If the process is killed, or the
 
 ## ddc-record
 
-The second program in this crate reads back the [recorder firmware](../../devices/samsung-lu28r550uql/README.md#the-recorder) over ordinary DDC/CI, using the same buses. It sends the factory command `C3`, only to a monitor the device file names, and it does nothing on stock firmware.
+The second program in this crate reads back the [recorder firmware](../../devices/samsung-lu28r550uql/README.md#the-recorder) and sets the switches of the [test build](../../devices/samsung-lu28r550uql/README.md#the-test-build) over ordinary DDC/CI, using the same buses. It sends the factory command `C3`, only to a monitor the device file names, and it does nothing on stock firmware.

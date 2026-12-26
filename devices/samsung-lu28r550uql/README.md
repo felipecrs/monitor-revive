@@ -314,6 +314,30 @@ Slowing the request's reception as well did not reduce null messages (11 of 90 a
 
 The measurement switched the recorder with `C3 73` before each read, from a script that is not in the repository.
 
+### The test build
+
+Built and emulated (2026-12-26), **not flashed**. The [recorder](#what-the-recorder-showed) showed that a slower port 3 interrupt cuts the first-byte stalls, but not why. This build has three switches that the PC sets while the monitor runs, so each candidate fix can be measured on one firmware.
+
+[`patch-test.conf`](patch-test.conf) is [the patch](#the-patch) plus the switches. `fw-patch` writes `vendor/patched-test.bin`, 16-bit sum `0xB6A0`; on the stick it is `M-R5528UGDA-0000.0[B6A0].bin`. It replaces the recorder: `run` and `log` do not work on it, `peek` does.
+
+| Switch | Hooked at | What it does | What it tries |
+| --- | --- | --- | --- |
+| `in`, 0 to 255 | `00:12B0`, handler entry | waits that many loops | the delay that logging added |
+| `data`, 0 to 255 | `00:12CE`, `130F`, `1326`, `1343`, before the data register | waits that many loops before each byte | a flag raised before its register is ready |
+| `one`, 0 or 1 | `00:1334`, `1367`, after each byte | leaves the interrupt | the handler acting again on a flag it has just cleared |
+
+With all three at 0 the handler writes the same registers in the same order as Samsung's (emulated). It is slower by about 14 instructions a byte and 20 an interrupt, so compare a switch with `0,0,0` on this build, not with stock. One loop is one `DJNZ`; the CPU speed is not measured. For scale, the logger added about 125 instructions per interrupt. The switches are RAM at `AFF9` to `AFFB`, which boot clears.
+
+`one` rests on a point that is not verified: that the interrupt fires again while a flag is still raised. The firmware leaves this interrupt level-triggered (nothing sets `TCON.2`), but how the chip drives the line is not known. If it does not fire again, DDC/CI may stop with `one` set, and only unplugging the monitor's power for 10 s brings it back. The picture, the menu and the USB update do not use this code.
+
+There is also a log: 4 bytes on entry and on exit of the port 3 handler (flags, status, next byte to send, bytes received), 31 events at `A5F4` to `A66F`. It is there to show why the third "send the next byte" interrupt does not come. The exit is logged at the handler's last check (`00:137C`), not at `1389`, where interrupts of other ports jump to.
+
+```powershell
+cargo run --release --manifest-path tools/flash-read/Cargo.toml --bin ddc-record -- devices/samsung-lu28r550uql/flash-read.conf --bus '\\.\DISPLAY2' bench 10 0,0,0 200,0,0 0,200,0 0,0,1
+```
+
+`bench` reads the brightness 10 times under each `in,data,one`, 10 rounds. `trace <setting>` logs one read. Underneath is `C3 74 in data one log`, where `log` is `5A` to start a log and 0 to stop it.
+
 ### Updating it
 
 From the manual (p. 13 and 14): put the `.bin` alone in the root of a FAT32 USB stick and plug it into SERVICE. With the screen on, press the joystick for the Function Key Guide, "press and hold the JOG button down" about 5 s, and choose Yes twice. The second question names the installed and the new version. The manual says an interrupted update "in general" returns to the previous version. The joystick can do this; a way to start it from the PC would be a bonus.
