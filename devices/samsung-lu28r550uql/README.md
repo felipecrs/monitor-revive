@@ -402,7 +402,7 @@ Measured right after the flash (2026-12-26), 25 rounds of 10 under each, in one 
 | Changes seen to be lost | 72 (31%) | 41 (18%) |
 | Changes that could not be checked | 0 | 105 (46%) |
 
-It helps and does not cure: a program still has to read back and try again. The second monitor reads 240 of 240. All of this was through the KVM and NVAPI; it was not tried without them. `1,0,0` is close to Samsung's handler but is not it, and the two were never measured side by side: the recorder build with its logger off read 42% in the morning and 9 to 12% in the afternoon, so only counts from one run compare.
+The run shows what the wait does for reads. For changes it shows less: of those that could be checked with next to no wait, 67% arrived, about the same as the 69% with it, and whether the rest arrived is not known. The [earlier runs](#brightness-changes-and-the-second-delay) are the ones that tell the two apart. It helps and does not cure: a program still has to read back and try again. The second monitor reads 240 of 240. All of this was through the KVM and NVAPI; it was not tried without them. `1,0,0` is close to Samsung's handler but is not it, and the two were never measured side by side: the recorder build with its logger off read 42% in the morning and 9 to 12% in the afternoon, so only counts from one run compare.
 
 If reads break under 14 on another cable or computer, `ddc-record ... set 70,10,0` holds until the monitor loses power or a `trace`, `bench` or `writes` with settings ends. To see which build is on the monitor, run `set 0,0,0`, then `peek AFF0`: the 10th and 11th bytes are `46 0E` on this one and zeros on the test build.
 
