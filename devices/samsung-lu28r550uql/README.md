@@ -148,7 +148,7 @@ The 16-bit sum becomes `0x1526`, before any version change. Checked against the 
 - Whether XDATA `0xAFF8`, used to count, is really free.
 - How long the screen stays black, and how Windows takes it.
 
-The new code runs only after DDC/CI traffic, not at boot. So a logic bug in it should stay silent with the video cables unplugged, leaving the menu and the USB update to undo it. Whether those work with no input is untested.
+The new code runs only after DDC/CI traffic, not at boot. So a logic bug in it should stay silent with the video cables unplugged, leaving the menu and the USB update to undo it. The update question does appear with the video cable unplugged (step 1 under [Before any flash](#before-any-flash)); whether the stick is read then is untried.
 
 A raw EDID read (address `0xA0`, the `edid` stage of `tools/flash-read`) works while the monitor is healthy and fails while it is hung (2026-12-24), so more than the DDC/CI handler is down. The EDID is served by the DDC slave hardware from its own SRAM, not by the DisplayPort receiver (static reading: `19:70CB` loads it; registers `F087`, `F088`). Whether the stuck part is that hardware or what carries AUX to it is still open.
 
@@ -172,9 +172,9 @@ Decided on 2026-12-26: the owner will not open the monitor. So there is no flash
 
 [AGENTS.md](../../AGENTS.md) still allows no flash until a way back has been tested. Without opening, the only one it accepts is the programming mode over the video cable (below), which is untested. So steps 4 and 5 are blocked until that can write, unless the owner changes the rule for this monitor.
 
-Safest first. Steps 1 to 3 change nothing in the flash, and nothing here has been done.
+Safest first. Steps 1 to 3 change nothing in the flash, and only step 1 has been done.
 
-1. **Is the update prompt there with no video cable?** Leave the USB stick out, so nothing can be flashed. With the cable in, press the joystick for the Function Key Guide, push it down and hold about 5 s, and answer No to the question about updating via USB. Then unplug every video cable and try again. With no signal the manual describes only a reduced guide (p. 11), so this may fail. If the monitor turns off instead, press the joystick to turn it on.
+1. **Is the update prompt there with no video cable?** Yes (2026-12-26): with no USB stick, the owner got the question about updating via USB with the video cable unplugged. They did not say whether pushing the joystick down or holding it pressed did it. Whether a stick is read in that state is untried.
 2. **Does the reset the patch uses clear a hang?** Next time it hangs, change "DisplayPort Ver." in the menu, then probe. If DDC/CI stays dead, the patch is no use.
 3. **Does the video cable reach the flash?** [`tools/flash-read`](../../tools/flash-read/README.md): `probe`, `id`, then `dump`. Needs a yes: it is unknown traffic and probably stops the monitor until its power is unplugged.
 4. **Samsung's own file over USB.** A real flash, with a yes for this one. Put it on the stick as `M-R5528UGDA-0000.0[3978].bin`, with no other `.bin`: the updater takes only a version newer than the installed one, or `0000.0`. This tries the name and the path on this monitor with a file known to be good.
@@ -182,7 +182,7 @@ Safest first. Steps 1 to 3 change nothing in the flash, and nothing here has bee
 
 Ways back without opening, neither tested:
 
-- The USB update again, with Samsung's file. The monitor has to start, reach the menu and read the stick. None of the patch's code runs with the video cables unplugged (static), so a logic bug in it could be undone this way if step 1 works.
+- The USB update again, with Samsung's file. The monitor has to start, reach the menu and read the stick. None of the patch's code runs with the video cables unplugged (static), so a logic bug in it could be undone this way, provided the stick is read with no signal (step 1 only showed the question).
 - The programming mode over the video cable, if step 3 answers. Only this one might reach a monitor that no longer starts, and a tool that writes through it would still have to be built.
 
 What would leave the monitor dead for good:
