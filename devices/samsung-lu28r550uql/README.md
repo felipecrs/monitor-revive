@@ -8,7 +8,7 @@ Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change
 - Ports: HDMI 1, HDMI 2, DisplayPort, SERVICE (USB, for updates), 19 V DC ([manual](https://downloadcenter.samsung.com/content/UM/202004/20200424093114575/BN46-01082A-Eng.pdf), p. 13).
 - Tested from Windows 11, GeForce RTX 3060 Ti, driver 32.0.16.2147, over DisplayPort.
 - **Until the evening of 2026-12-24 a KVM switch sat between the PC and this monitor**, unnoticed while measuring. Everything below went through it unless it says otherwise. Since then the cable goes straight from the graphics card.
-- At about 01:57 on 2026-12-26 the owner moved it to another of the card's DisplayPort outputs, swapping with the second monitor (the one behind the KVM), to see whether the port matters. Brightness read three times right after. Whether it hangs on this port is still to be seen.
+- At about 01:57 on 2026-12-26 the owner moved it to another of the card's DisplayPort outputs, swapping with the second monitor (the one behind the KVM), to see whether the port matters. Brightness read three times right after. It hung there too, about 44 minutes after the move: `tools/ddc-watch.ps1`, reading brightness once a minute with the PC in use, saw two single unanswered reads and then three in a row. So the first output was not the cause.
 
 ## Faults
 
@@ -28,7 +28,7 @@ Every VCP read fails with `0xC0262583` (error receiving data on the I2C bus) aft
 
 No trigger has been found:
 
-- After a reset it has started again in 22 seconds, in under a minute, after about 8 and 18 minutes, and after 21 to 42 minutes.
+- After a reset it has started again in 22 seconds, in under a minute, after about 8 and 18 minutes, and after 21 to 44 minutes.
 - It does not need Power Display, [OpenRGB](https://openrgb.org) (closed for the 22-second case), the screens switching off or PC sleep. `tools/ddc-watch.ps1` saw it start with the PC in use.
 - A full `tools/ddc-probe.ps1` run (reads and a capability request) came right before a hang twice, and caused none once.
 - The KVM is not needed: with it out of this monitor's path, it hung about 5 minutes after the last reconnect, while a probe with no pause between requests was running, and the EDID read failed the same way. The cables were rearranged at the same time, and which one went where is not certain.
