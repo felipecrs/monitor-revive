@@ -17,7 +17,8 @@ pub trait Bus {
     fn transfer(&mut self, addr: u8, write: &[u8], read: &mut [u8]) -> Result<(), String>;
     /// START then STOP with no address byte. `Ok(false)`: this bus cannot do that.
     fn start_stop(&mut self) -> Result<bool, String>;
-    /// Address bytes only, ACKs ignored. `Ok` says how it went, `Err` that the bus cannot send it.
+    /// Address bytes only, ACKs ignored. `Ok` says how it went, `Err` that the bus cannot send it
+    /// and nothing went out.
     fn address_chain(&mut self, addrs: &[u8]) -> Result<String, String>;
 }
 
@@ -202,7 +203,7 @@ impl<'a> Session<'a> {
         let mut session = Session {
             bus,
             dev,
-            open: true,
+            open: false,
             lost: false,
         };
         sleep(Duration::from_millis(2));
@@ -210,9 +211,17 @@ impl<'a> Session<'a> {
             if !session.bus.start_stop()? {
                 break;
             }
+            session.open = true; // something went out, so leaving must send the exit
         }
         for _ in 0..dev.entry_repeats {
-            session.bus.address_chain(&dev.entry)?;
+            if let Err(e) = session.bus.address_chain(&dev.entry) {
+                return Err(if session.open {
+                    e
+                } else {
+                    format!("{e}\nNo ISP traffic reached the monitor.")
+                });
+            }
+            session.open = true;
         }
         sleep(Duration::from_millis(5)); // cop:7177
         let reply = session.reply()?; // cop:717C
@@ -446,6 +455,16 @@ mod tests {
         assert!(Session::enter(&mut sim, &dev).is_err());
         assert_eq!(sim.outside_isp, 0);
         assert_eq!(sim.exits, 1);
+    }
+
+    #[test]
+    fn a_refused_entry_sends_no_exit_and_says_so() {
+        let dev = device();
+        let mut sim = Sim::new(&dev, image());
+        sim.fault = Fault::Refused;
+        let why = Session::enter(&mut sim, &dev).err().unwrap();
+        assert!(why.contains("No ISP traffic reached the monitor"), "{why}");
+        assert_eq!(sim.exits, 0);
     }
 
     #[test]

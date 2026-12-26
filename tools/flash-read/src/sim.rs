@@ -11,6 +11,8 @@ pub enum Fault {
     None,
     /// The entry sequence does nothing.
     NoIsp,
+    /// The bus can send neither the pulses nor bare addresses, like NVAPI on Windows.
+    Refused,
     /// The bus dies after this many transfers.
     FailAfter(u32),
     /// The opcode byte of the buffer keeps this value whatever is written.
@@ -136,17 +138,20 @@ impl Bus for Sim {
     }
 
     fn start_stop(&mut self) -> Result<bool, String> {
-        Ok(true)
+        Ok(!matches!(self.fault, Fault::Refused))
     }
 
     fn address_chain(&mut self, addrs: &[u8]) -> Result<String, String> {
-        if addrs == self.entry && !matches!(self.fault, Fault::NoIsp) {
-            self.in_isp = true;
-            self.reply = [1, 0, 0];
-        }
         if addrs == self.exit {
             self.in_isp = false;
             self.exits += 1;
+        }
+        if matches!(self.fault, Fault::Refused) {
+            return Err("refused".into());
+        }
+        if addrs == self.entry && !matches!(self.fault, Fault::NoIsp) {
+            self.in_isp = true;
+            self.reply = [1, 0, 0];
         }
         Ok(String::new())
     }

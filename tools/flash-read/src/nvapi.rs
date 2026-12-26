@@ -182,7 +182,8 @@ impl Bus for NvapiBus {
         let mut report = Vec::new();
         for &addr in addrs {
             match self.call(self.write, addr, &mut []) {
-                INVALID_ARGUMENT => {
+                // Only the first address: after that, something already went out.
+                INVALID_ARGUMENT if report.is_empty() => {
                     return Err(format!(
                         "NVAPI refused an address with no data ({addr:02X})"
                     ));

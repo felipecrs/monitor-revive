@@ -123,7 +123,7 @@ impl Bus for LinuxBus {
                 return Err(format!("this adapter cannot send an address alone: {e}"));
             }
             Err(_) if ignore == 0 => {}
-            Err(e) => return Err(format!("sending the address bytes: {e}")),
+            Err(e) => return Ok(format!("the transfer failed partway: {e}")),
         }
         // A NAK ended the transfer early. Send each byte alone, with a STOP after it.
         for msg in &mut msgs {

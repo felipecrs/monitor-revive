@@ -182,7 +182,9 @@ fn probe_or_id(bus: &mut dyn Bus, dev: &Device, stage: &Stage) -> Result<(), Str
 
 fn dry_run(dev: &Device, stage: &Stage) -> Result<(), String> {
     println!("DRY RUN: nothing is sent. Replies below are made up.");
-    println!("Windows cannot send the lone START-STOPs, and puts a STOP after each entry byte.\n");
+    println!(
+        "From Windows NVIDIA's driver refuses the entry: only Linux or a Raspberry Pi can try it.\n"
+    );
     let mut bus = Trace(sim::Sim::new(dev, Vec::new()));
     check_monitor(&mut bus, dev)?;
     if *stage == Stage::Edid {

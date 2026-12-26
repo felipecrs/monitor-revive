@@ -32,6 +32,7 @@ No trigger has been found:
 - A full `tools/ddc-probe.ps1` run (reads and a capability request) came right before a hang twice, and caused none once.
 - The KVM is not needed: with it out of this monitor's path, it hung about 5 minutes after the last reconnect, while a probe with no pause between requests was running, and the EDID read failed the same way. The cables were rearranged at the same time, and which one went where is not certain.
 - The owner has seen it with the menu's DisplayPort version at 1.1 and at 1.2.
+- Every hang recorded here was over DisplayPort. A computer on HDMI has not been tried (2026-12-26).
 - With no DDC/CI requests at all, it did not hang in 3 hours (2026-12-25): 1069 raw EDID reads, one every 10 s from a reconnect, screens held on, no monitor app running, and a brightness read worked at the end. 15 EDID reads (1.4%) failed, never more than two in a row. That is over four times the longest wait for a hang so far.
 - Hung again the same day, directly connected: brightness reads worked at 07:30, the screens then turned off on idle until 12:20, and it was hung at 12:37. When in between it hung, and what was asking over DDC/CI, is not known. While hung, 5 of 5 raw EDID reads failed, and the same read on a second monitor worked. Windows had not seen it reconnect.
 - The comparison run did not hang either (2026-12-25, 90 minutes, started under 2 minutes after a replug and one Enter press over `0xE7`): the same EDID reads plus one brightness read a minute, each tried up to 5 times. So the 3-hour run does not show that DDC/CI requests set the hang off. The brightness reads did come with more failures: 10 of 90 went unanswered, never more than two in a row, and 9 of those 10 had a failed EDID read within about 10 s. 23 of 535 EDID reads (4.3%) failed. It is one run of each.
@@ -170,13 +171,13 @@ In the decompiled code (2026-12-24, none of it tested):
 
 Decided on 2026-12-26: the owner will not open the monitor. So there is no flash programmer and no copy of both chips, and new firmware goes in the way Samsung's does, from a USB stick.
 
-[AGENTS.md](../../AGENTS.md) still allows no flash until a way back has been tested. Without opening, the only one it accepts is the programming mode over the video cable (below), which is untested. So steps 4 and 5 are blocked until that can write, unless the owner changes the rule for this monitor.
+[AGENTS.md](../../AGENTS.md) still allows no flash until a way back has been tested. Without opening, the only one it accepts is the programming mode over the video cable (below), which nothing has reached yet. So steps 4 and 5 are blocked until that can write, unless the owner changes the rule for this monitor.
 
 Safest first. Steps 1 to 3 change nothing in the flash, and only step 1 has been done.
 
 1. **Is the update prompt there with no video cable?** Yes (2026-12-26): with no USB stick, the owner got the question about updating via USB with the video cable unplugged. They did not say whether pushing the joystick down or holding it pressed did it. Whether a stick is read in that state is untried.
 2. **Does the reset the patch uses clear a hang?** Next time it hangs, change "DisplayPort Ver." in the menu, then probe. If DDC/CI stays dead, the patch is no use.
-3. **Does the video cable reach the flash?** [`tools/flash-read`](../../tools/flash-read/README.md): `probe`, `id`, then `dump`. Needs a yes: it is unknown traffic and probably stops the monitor until its power is unplugged.
+3. **Does the video cable reach the flash?** Still unknown. [`tools/flash-read`](../../tools/flash-read/README.md) `probe` cannot be sent from Windows: the owner approved it on 2026-12-26, NVIDIA's driver refused the first entry byte as an invalid argument, and no ISP traffic reached the monitor (brightness read 5 times right after). It needs Linux, which over DisplayPort sends part of the entry, or a Raspberry Pi on the DDC pins of an HDMI cable, which sends all of it. Each try needs a yes: it is unknown traffic and probably stops the monitor until its power is unplugged.
 4. **Samsung's own file over USB.** A real flash, with a yes for this one. Put it on the stick as `M-R5528UGDA-0000.0[3978].bin`, with no other `.bin`: the updater takes only a version newer than the installed one, or `0000.0`. This tries the name and the path on this monitor with a file known to be good.
 5. **The patched file**, only after 1 to 4 and with its own yes, as `M-R5528UGDA-0000.0[1526].bin`.
 
@@ -191,7 +192,7 @@ What would leave the monitor dead for good:
 - A write that goes wrong silently. The updater sums what it reads from the stick and never reads the flash back, so this holds for Samsung's file too.
 - A power cut during an update, if the board has one flash chip and not the two the code expects. That cannot be checked without opening.
 
-The programming mode is what the coprocessor uses on the flash: ten START-STOP pulses, then the address bytes `04`, `34`, `06`, `36`, twice (`cop:75FE`, an offset in its program), then commands to `0x6E`, one of which passes raw SPI through (`cop:662A`). `flash-read` only reads, and only the chip that is selected. Windows cannot send the entry exactly; a Raspberry Pi on the DDC pins of an HDMI cable could. No public tool for this mode was found (GitHub and web search, 2026-12-24).
+The programming mode is what the coprocessor uses on the flash: ten START-STOP pulses, then the address bytes `04`, `34`, `06`, `36`, twice (`cop:75FE`, an offset in its program), then commands to `0x6E`, one of which passes raw SPI through (`cop:662A`). `flash-read` only reads, and only the chip that is selected. From Windows the entry cannot be sent; a Raspberry Pi on the DDC pins of an HDMI cable could send it exactly. No public tool for this mode was found (GitHub and web search, 2026-12-24).
 
 ## Leads
 

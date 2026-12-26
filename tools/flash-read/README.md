@@ -2,7 +2,7 @@
 
 Reads a monitor's SPI flash through its video cable, using the I2C programming (ISP) mode that the Novatek scaler's own coprocessor uses to update it. It can only read the flash.
 
-**Only the `edid` stage has been run on a monitor** (2026-12-24, over DisplayPort from Windows). The ISP stages are built from the firmware's 8051 listing and tested against a simulation made from the same reading. Trying them sends unknown traffic to the monitor and probably stops its CPU: ask first.
+**No ISP traffic has reached a monitor yet.** The `edid` stage has run (2026-12-24, over DisplayPort from Windows); `probe` was tried the same way on 2026-12-26 and NVIDIA's driver refused the entry. The ISP stages are built from the firmware's 8051 listing and tested against a simulation made from the same reading. Trying them sends unknown traffic to the monitor and probably stops its CPU: ask first.
 
 ```powershell
 cargo build --release --manifest-path tools/flash-read/Cargo.toml
@@ -51,7 +51,7 @@ The entry (`cop:75FE`) is ten START-STOP pulses with no address, then twice `04 
 | Linux, DisplayPort AUX | no | yes, until a NAK | no |
 | Windows NVAPI | no | no, a STOP after each | no |
 
-NVAPI may also refuse an address with no data at all; the tool then says so. If the graphics card cannot get the monitor into ISP mode, an exact sender is a Raspberry Pi with `i2c-gpio` on the DDC pins of an HDMI cable.
+NVAPI also refuses an address with no data: it answers "invalid argument" for the first entry byte (2026-12-26, driver 32.0.16.2147), so the entry cannot be sent from Windows. If the graphics card cannot get the monitor into ISP mode from Linux either, an exact sender is a Raspberry Pi with `i2c-gpio` on the DDC pins of an HDMI cable.
 
 ## If it goes wrong
 
