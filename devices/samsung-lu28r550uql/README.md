@@ -174,6 +174,7 @@ From the manual (p. 13 and 14): put the `.bin` alone in the root of a FAT32 USB 
 In the decompiled code (2026-12-24, none of it tested):
 
 - The updater is `bank09:0176`, started from a menu table at `bank04:5A0B`. No DDC/CI command that starts it has been found.
+- The coprocessor searches the stick (`cop:0900` to `13F7`). On FAT32, if the root folder is longer than one cluster, it starts at the second cluster and never reads the first (`cop:0F90` to `0FE1`). It also takes only a file whose attribute is plain archive (`cop:11F6`), so a read-only or hidden one is skipped. Use a freshly formatted FAT32 stick with only the `.bin`. On 2026-12-26 the monitor answered "No valid update files found" to the patched file on a used stick with folders and deleted files; that this was the reason is not confirmed.
 - The file must be named `M-R5528UGDA-<version>[<sum>].bin`: a version newer than the installed one or `0000.0`, and the 16-bit sum of the file. No signature or per-bank check was seen, and the flash isn't read back.
 - A coprocessor does the flashing with its own program (`bank20:5931`). The code expects two 2 MiB SPI flash chips and writes the one it isn't running from. If the sum matches, it switches over: the boot code (`CODE:011F`) uses chip 2 when `DUALFW` is at `0xEFF0` of chip 1.
 - **A bad image with a correct sum boots every time.** The boot code has no check and no fallback.
