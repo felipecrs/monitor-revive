@@ -1,5 +1,5 @@
 # Checks remote.ps1 without a monitor: what each key writes, that missed reads are retried,
-# that a monitor that stays silent gets nothing, and that only one waiting press is kept.
+# that a monitor that stays silent gets nothing, and that waiting presses are all sent, in order.
 #   pwsh -File tools/remote.test.ps1
 . "$PSScriptRoot\remote.ps1"
 $sent = [Collections.Generic.List[string]]::new()
@@ -8,11 +8,7 @@ function Read-Vcp($h, $code, $tries) {
     if ($tries -ne 1) { throw 'the remote must ask once per read' }
     if ($script:misses -gt 0) { $script:misses--; 'unreadable' } else { '50 of 100' }
 }
-function Write-Vcp($h, $value) { $sent.Add('{0:X4}' -f $value); foreach ($k in $during) { $presses.Enqueue($k) }; $during.Clear(); $true }
-$presses = [Collections.Generic.Queue[ConsoleKey]]::new()
-$during = [Collections.Generic.List[ConsoleKey]]::new()   # pressed while the next write goes out
-function Test-Press { $presses.Count -gt 0 }
-function Read-Press { if ($presses.Count) { $presses.Dequeue() } else { [ConsoleKey]'Escape' } }
+function Write-Vcp($h, $value) { $sent.Add('{0:X4}' -f $value); $true }
 
 foreach ($key in 'UpArrow', 'DownArrow', 'LeftArrow', 'RightArrow', 'Enter', 'Spacebar', 'Backspace', 'A', 'NumPad5') { $null = Send-Key 0 $key }
 if (($sent -join ' ') -ne '2B08 2B02 2B04 2B06 2B05') { throw "wrong writes: $sent" }
@@ -29,8 +25,8 @@ if ($sent.Count -or $said -notmatch 'nothing was sent') { throw "a silent monito
 if ($clock.Elapsed.TotalSeconds -lt 4.9 -or $clock.Elapsed.TotalSeconds -gt 7) { throw "gave up after $($clock.Elapsed.TotalSeconds) s, not 5" }
 
 $sent.Clear(); $misses = 0
-$presses.Enqueue('Enter')
-$during.AddRange([ConsoleKey[]]('DownArrow', 'DownArrow', 'UpArrow'))
+$presses = [Collections.Generic.Queue[ConsoleKey]]::new([ConsoleKey[]]('Enter', 'DownArrow', 'DownArrow', 'UpArrow', 'Q', 'Enter'))
+function Read-Press { $presses.Dequeue() }
 $null = Invoke-Remote 0
-if (($sent -join ' ') -ne '2B05 2B08') { throw "kept the wrong presses: $sent" }
+if (($sent -join ' ') -ne '2B05 2B02 2B02 2B08') { throw "lost a press, or went on after q: $sent" }
 'ok'

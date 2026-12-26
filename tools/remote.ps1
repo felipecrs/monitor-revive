@@ -33,18 +33,11 @@ function Send-Key($h, [ConsoleKey]$key) {
     if ($value) { "${key}: $(Send-Remote $h $value)" }
 }
 
-function Test-Press { [Console]::KeyAvailable }
 function Read-Press { [Console]::ReadKey($true).Key }
 
-# Sends each press until Esc or q. Of the presses made while one is going out, only the last is kept,
-# so a held key cannot pile up.
+# The console keeps the presses made while one is going out, so all are sent, in order.
 function Invoke-Remote($h) {
-    $next = $null
-    while (($key = $next ?? (Read-Press)) -notin 'Escape', 'Q') {
-        Send-Key $h $key
-        $next = $null
-        while (Test-Press) { $next = Read-Press }
-    }
+    while (($key = Read-Press) -notin 'Escape', 'Q') { Send-Key $h $key }
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }   # remote.test.ps1 loads the functions only
