@@ -9,7 +9,7 @@ Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change
 - Tested from Windows 11, GeForce RTX 3060 Ti, driver 32.0.16.2147, over DisplayPort.
 - **Until the evening of 2026-12-24 a KVM switch sat between the PC and this monitor**, unnoticed while measuring. Everything below went through it unless it says otherwise. The cable then went straight from the graphics card. On 2026-12-26 the owner said it goes through the KVM again (when it went back is not recorded), so the [test build's measurements](#what-the-test-build-measured) went through it.
 - At about 01:57 on 2026-12-26 the owner moved it to another of the card's DisplayPort outputs, swapping with the second monitor (the one behind the KVM), to see whether the port matters. Brightness read three times right after. It hung there too, about 44 minutes after the move: `tools/ddc-watch.ps1`, reading brightness once a minute with the PC in use, saw two single unanswered reads and then three in a row. So the first output was not the cause. The menu lagged during that hang, so it is the kind [the patch](#the-patch) looks for.
-- On 2026-12-26 [the patch](#the-patch) was flashed. Everything under Faults was measured before that, on Samsung's firmware.
+- On 2026-12-26 [the patch](#the-patch) was flashed. Everything under Faults was measured before that, on Samsung's firmware. Since that evening it runs [the patch with a wait](#the-waits).
 
 ## Faults
 
@@ -387,15 +387,24 @@ The bus also dropped out now and then, under every setting, for a second or more
 
 ### The waits
 
-Built and emulated (2026-12-26), **not flashed**. [`patch-wait.conf`](patch-wait.conf) is [the test build](#the-test-build) with two of its switches set from boot: `in` 70 and `data` 14. At the first DisplayPort interrupt after boot, `in` reads 0 and both are written; from then on the code that was measured runs. `fw-patch` writes `vendor/patched-wait.bin`, 16-bit sum `0x22AB`; on the stick it is `M-R5528UGDA-0000.0[22AB].bin`.
+Built, emulated, then flashed by USB (2026-12-26). [`patch-wait.conf`](patch-wait.conf) is [the test build](#the-test-build) with two of its switches set from boot: `in` 70 and `data` 14. At the first DisplayPort interrupt after boot, `in` reads 0 and both are written; from then on the code that was measured runs. `fw-patch` writes `vendor/patched-wait.bin`, 16-bit sum `0x22AB`; on the stick it is `M-R5528UGDA-0000.0[22AB].bin`.
 
 70 is inside the range where the wait did well (60 to 110). 14 is between 10 and 18, clear of 26.
 
 `ddc-record` works on it as on the test build, except that `in` = 0 puts 70 and 14 back: `0,0,0` is the firmware as it boots, and `1,0,0` is close to Samsung's timing.
 
-It helps and does not cure. With these values set from the PC, 79% of single reads were good and 71% of brightness changes arrived, so a program still has to read back and try again. The second monitor reads 240 of 240. It was never measured side by side with Samsung's handler: the recorder build with its logger off read 42% in the morning and 9 to 12% in the afternoon, so only counts from one run compare.
+Measured right after the flash (2026-12-26), 25 rounds of 10 under each, in one run, so the two columns compare. Both are on this build:
 
-Not checked: this file on the monitor. If reads break under 14 on another cable or computer, `ddc-record ... set 70,10,0` holds until the monitor loses power or a `trace`, `bench` or `writes` with settings ends. To see which build is on the monitor, run `set 0,0,0`, then `peek AFF0`: the 10th and 11th bytes are `46 0E` on this one and zeros on the test build.
+| | As it boots (`0,0,0`) | Next to no wait (`1,0,0`) |
+| --- | --- | --- |
+| Good reads | 189 of 250 (76%) | 25 of 230 (11%) |
+| Brightness changes seen to arrive | 158 of 230 (69%) | 84 of 230 (37%) |
+| Changes seen to be lost | 72 (31%) | 41 (18%) |
+| Changes that could not be checked | 0 | 105 (46%) |
+
+It helps and does not cure: a program still has to read back and try again. The second monitor reads 240 of 240. All of this was through the KVM and NVAPI; it was not tried without them. `1,0,0` is close to Samsung's handler but is not it, and the two were never measured side by side: the recorder build with its logger off read 42% in the morning and 9 to 12% in the afternoon, so only counts from one run compare.
+
+If reads break under 14 on another cable or computer, `ddc-record ... set 70,10,0` holds until the monitor loses power or a `trace`, `bench` or `writes` with settings ends. To see which build is on the monitor, run `set 0,0,0`, then `peek AFF0`: the 10th and 11th bytes are `46 0E` on this one and zeros on the test build.
 
 ### Updating it
 
@@ -404,7 +413,7 @@ From the manual (p. 13 and 14): put the `.bin` alone in the root of a FAT32 USB 
 In the decompiled code (2026-12-24, none of it tested):
 
 - The updater is `bank09:0176`, started from a menu table at `bank04:5A0B`. No DDC/CI command that starts it has been found.
-- The coprocessor searches the stick (`cop:0900` to `13F7`). On FAT32, if the root folder is longer than one cluster, it starts at the second cluster and never reads the first (`cop:0F90` to `0FE1`). It also takes only a file whose attribute is plain archive (`cop:11F6`), so a read-only or hidden one is skipped. Use a freshly formatted FAT32 stick with only the `.bin`. On 2026-12-26 the monitor answered "No valid update files found" to the patched file on a used stick with folders and deleted files; the same file from a freshly formatted stick holding only it was accepted, which fits.
+- The coprocessor searches the stick (`cop:0900` to `13F7`). On FAT32, if the root folder is longer than one cluster, it starts at the second cluster and never reads the first (`cop:0F90` to `0FE1`). It also takes only a file whose attribute is plain archive (`cop:11F6`), so a read-only or hidden one is skipped. Use a freshly formatted FAT32 stick with only the `.bin`. On 2026-12-26 the monitor answered "No valid update files found" to the patched file on a used stick with folders and deleted files; the same file from a freshly formatted stick holding only it was accepted, which fits. Later that day the wait build's file got the same message on a stick that then read back correct, and the next try with the same stick accepted it: the cause is not known, so try again before reformatting.
 - The file must be named `M-R5528UGDA-<version>[<sum>].bin`: a version newer than the installed one or `0000.0`, and the 16-bit sum of the file. No signature or per-bank check was seen, and the flash isn't read back.
 - A coprocessor does the flashing with its own program (`bank20:5931`). The code expects two 2 MiB SPI flash chips and writes the one it isn't running from. If the sum matches, it switches over: the boot code (`CODE:011F`) uses chip 2 when `DUALFW` is at `0xEFF0` of chip 1.
 - **A bad image with a correct sum boots every time.** The boot code has no check and no fallback.
@@ -412,7 +421,7 @@ In the decompiled code (2026-12-24, none of it tested):
 - Writing chip 1 never erases `0x0200` to `0x0FFF` (zeros in the stock file), so code put there is silently lost.
 - Accepted chips (table at `CODE:1542`): `C2 20 15` (MX25L16), `EF 40 15` (W25Q16), `1C 70 15` (EN25QH16), `A1 40 15` (FM25Q16).
 
-**Flashed once (2026-12-26).** The patched file went in as `M-R5528UGDA-0000.0[0EC3].Bin`, alone on a freshly formatted FAT32 stick, after the menu asked "Update from version 1007.1 to version 0000.0?". The monitor came back and was read right after: brightness 50, contrast 50, input `0x0F`, firmware level `0x220` (as before), power on. None of that tells the two firmwares apart. The [recorder](#the-recorder) build flashed later does, so a patched file does run. Whether the reset patch ends a hang only the next hang can show. The patch's reset can blank the screen: no black blink was reported until the [test build's measurements](#what-the-test-build-measured), when the owner saw two (2026-12-26). They would be very unhappy if black flashes started during work.
+**First flash (2026-12-26).** The patched file went in as `M-R5528UGDA-0000.0[0EC3].Bin`, alone on a freshly formatted FAT32 stick, after the menu asked "Update from version 1007.1 to version 0000.0?". The monitor came back and was read right after: brightness 50, contrast 50, input `0x0F`, firmware level `0x220` (as before), power on. None of that tells the two firmwares apart. The [recorder](#the-recorder) build flashed later does, so a patched file does run. Whether the reset patch ends a hang only the next hang can show. The patch's reset can blank the screen: no black blink was reported until the [test build's measurements](#what-the-test-build-measured), when the owner saw two (2026-12-26). They would be very unhappy if black flashes started during work.
 
 ### Before any flash
 
@@ -429,7 +438,7 @@ The plan, safest first. Steps 1 to 3 change nothing in the flash; only step 1 wa
 3. **Does the video cable reach the flash?** Still unknown. [`tools/flash-read`](../../tools/flash-read/README.md) `probe` cannot be sent from Windows: the owner approved it on 2026-12-26, NVIDIA's driver refused the first entry byte as an invalid argument, and no ISP traffic reached the monitor (brightness read 5 times right after). It needs Linux, which over DisplayPort sends part of the entry, or a Raspberry Pi on the DDC pins of an HDMI cable, which sends all of it. Each try needs a yes: it is unknown traffic and probably stops the monitor until its power is unplugged.
 4. **The patched file**: flashed on 2026-12-26, ahead of steps 2 and 3, as `M-R5528UGDA-0000.0[0EC3].bin` with no other `.bin` on the stick. The updater takes only a version newer than the installed one, or `0000.0`. Type the sum in capitals: the name parser takes `0` to `9` and `A` to `F` only (`cop:78D3`, read 2026-12-26). Samsung's own file was not flashed first as a rehearsal: the owner wanted an install to be worth something.
 
-Ways back without opening, neither tested (the USB update has worked once, on a monitor running Samsung's firmware):
+Ways back without opening, neither tested (by 2026-12-26 the USB update had also gone from one patched build to another three times; Samsung's own file has not been tried):
 
 - The USB update again, with Samsung's file renamed `M-R5528UGDA-0000.0[3978].bin`. Under its own name it is rejected: the patched firmware still says 1007.1, and the updater takes only a newer version or `0000.0` (`bank09:0454` to `0467`). The monitor has to start, reach the menu and read the stick. Safest is to unplug DisplayPort and take the picture from HDMI: then the patch cannot fire (static, and only if port 3 is DisplayPort), and nothing depends on reading a stick with no signal, which is untried (step 1 only showed the question).
 - The programming mode over the video cable, if step 3 answers. Only this one might reach a monitor that no longer starts, and a tool that writes through it would still have to be built.
