@@ -35,13 +35,20 @@ No trigger has been found:
 - The KVM is not needed: with it out of this monitor's path, it hung about 5 minutes after the last reconnect, while a probe with no pause between requests was running, and the EDID read failed the same way. The cables were rearranged at the same time, and which one went where is not certain.
 - The owner has seen it with the menu's DisplayPort version at 1.1 and at 1.2.
 - Every hang recorded here was over DisplayPort. A computer on HDMI has not been tried (2026-12-26).
-- With no DDC/CI requests at all, it did not hang in 3 hours (2026-12-25): 1069 raw EDID reads, one every 10 s from a reconnect, screens held on, no monitor app running, and a brightness read worked at the end. 15 EDID reads (1.4%) failed, never more than two in a row. That is over four times the longest wait for a hang so far.
+- With no DDC/CI requests at all, it did not hang in 3 hours (2026-12-25): 1069 raw EDID reads, one every 10 s from a reconnect, screens held on, no monitor app running, and a brightness read worked at the end. 15 EDID reads (1.4%) failed, never more than two in a row. That is over four times the longest wait for a hang so far. [System Bridge](https://github.com/timmo001/system-bridge), which reads both monitors' brightness and power state every 60 s, was probably running (noticed 2026-12-26), so this run likely did have DDC/CI requests.
 - Hung again the same day, directly connected: brightness reads worked at 07:30, the screens then turned off on idle until 12:20, and it was hung at 12:37. When in between it hung, and what was asking over DDC/CI, is not known. While hung, 5 of 5 raw EDID reads failed, and the same read on a second monitor worked. Windows had not seen it reconnect.
 - The comparison run did not hang either (2026-12-25, 90 minutes, started under 2 minutes after a replug and one Enter press over `0xE7`): the same EDID reads plus one brightness read a minute, each tried up to 5 times. So the 3-hour run does not show that DDC/CI requests set the hang off. The brightness reads did come with more failures: 10 of 90 went unanswered, never more than two in a row, and 9 of those 10 had a failed EDID read within about 10 s. 23 of 535 EDID reads (4.3%) failed. It is one run of each.
 
 Even when it works, some requests fail, with the KVM or without (the comparison run above was without). Measured through the KVM only: with no pause between requests, every second read failed at once with `0xC0262582`. With 50 ms pauses most reads pass, but some still fail (`0xC0262583`, `0xC0262589`, checksum `0xC026258B`), so a tool has to retry. Two reads about 6 s apart, each retried, have both failed on a monitor that then recovered by itself.
 
 After the flash (2026-12-26), single brightness reads 250 ms apart failed 30 times out of 60 with `tools/remote.ps1` open and 31 out of 60 with it closed for 40 s, up to 10 in a row, with `0xC0262583` and `0xC0262589`. The monitor had not reconnected since the flash, and a watcher reading once a minute, with retries, had seen none unanswered. The owner had to press the remote several times before a press took, and says it was this bad before the flash, which they are sure did not cause it. No count made the same way exists from before. Whether writes are lost as often is not known: the remote cannot read its code back.
+
+Counted again on 2026-12-26 about 04:00, from Windows over DisplayPort through NVAPI, on Samsung's handler (the flashed patch leaves it alone):
+
+- With System Bridge stopped, 166 of 320 brightness reads failed, in no regular rhythm. It is not the cause of the misses.
+- Waiting longer before reading the reply does not help: after 40, 60, 100, 200 and 400 ms, 13, 14, 13, 17 and 11 of 40 were good. NVAPI's speed setting changed nothing.
+- A second monitor on the same GPU, same tool: 240 of 240 good.
+- Of 300 reads 50 ms apart, 90 were good, 168 were read errors and 1 a request error. The other 41 came back broken, each in one of three ways: `51 FF FF` (18, only the first byte of the request), `6E 6E 6E` (15, only the first byte of the reply), or `6E 80 BE` repeating (8, the null message). None stopped midway.
 
 ### What works over DDC/CI
 
@@ -117,7 +124,7 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 
 ### DDC/CI in the firmware
 
-- Six identical I2C slave port handlers in the interrupt routines (registers at XDATA `0xF04x`, `0xF08x`, `0xF09x`, `0xF0Ax`, `0xF0Bx`, `0xF01x`). The setup code enables three of them, matching the three inputs. DisplayPort is probably port 3 (`CODE:1000`, registers `0xF091` to `0xF098`).
+- Six identical I2C slave port handlers in the two external interrupt routines, both level-triggered: nothing that runs sets `TCON.0` or `TCON.2` (the one `SETB TCON.0`, at `07:7602`, has no caller). Flag registers: XDATA `0xF03C`, `0xF044`, `0xF08C`, `0xF094`, `0xF09E`, `0xF0BB`. The setup code enables three of them, matching the three inputs. DisplayPort is probably port 3 (`CODE:1000`, registers `0xF091` to `0xF098`).
 - A request is received into XDATA `0xACF5` and the reply sent from `0xACA5`. The main loop waits for it, with a 1 s timeout, at `bank03:AAD3`.
 - The dispatcher at `bank03:A2BB` handles `01` (get), `03` (set), `07` (timing), `0C` (save), `F3` (capabilities) and the vendor commands `C3`, `C4`, `CB`, `CC`.
 - `4E` is in the capability string but not in that dispatcher, which ignores it.
@@ -130,20 +137,31 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 
 ### A lead on the cause (not proven)
 
-After the 3-hour run, the path of a DDC/CI request was traced again (2026-12-25, static; the instruction order was checked in a Ghidra listing). The port handler, common code and the same in all 32 banks, moves a byte first and clears its flag afterwards: it reads `F097` at `00:1343` and clears at `00:1357`, and writes `F096` at `00:130F` and `00:1326`, clearing at `00:1313` and `00:132A`. For the first byte of a read it does the reverse (`00:12C4`, then `00:12D1`).
+Every broken reply counted on 2026-12-26 stopped right after the first byte, one way or the other ([the counts](#ddcci-stops-answering)). The port handler was read again with that in mind (static and emulated, 2026-12-26). Addresses are the DisplayPort one's (port 3, probably); the other five are the same code.
 
-If the handler runs late, the port would be holding the clock. Touching the data register releases it, and if the chip raises the flag for the next byte at once, the clear wipes it. Then no interrupt comes and the clock stays held. EDID reads never run this code.
+| Register | Use in the handler | Bits, matched to the older [NT68F62 datasheet](https://www.qdatasheet.com/pdf-html/55891/Novatek/41page/NT68F62.html) |
+| --- | --- | --- |
+| `F093` | which flags interrupt: `F8` when the port is switched on, `C0` once a read starts, `A0` once a write starts | |
+| `F094` | flags | 7 address, 6 send the next byte, 5 byte received, 4 no ACK, 3 STOP |
+| `F095` | write 1 to clear | |
+| `F096`, `F097` | byte to send, byte received | |
 
-The gaps:
+What the code shows:
 
-- That the flag comes back that fast is assumed. If it comes with the ninth clock instead, a late handler loses one byte and recovers.
-- That a stuck port 3 also takes EDID reads down is assumed.
-- Nothing found in the firmware would free the port on a replug, an input switch or a DisplayPort version change.
-- The menu lag needs the receiving side to stick, since only a write sets `2Ah.4`.
+- From the first transfer on, no-ACK and STOP do not interrupt, so a transfer's STOP flag is still set when the next one starts.
+- So the handler's last step, `F095 = FF` on no-ACK or STOP (`00:137A`, `00:1387`), runs in the first interrupt of nearly every transfer, right after byte 1. It clears the send and receive flags too, served or not.
+- The byte loops clear a flag after touching the data register (`00:130F` then `00:1313`, `00:1326` then `00:132A`, `00:1343` then `00:1357`).
+- The first byte of a read does it the other way round (`00:12C4` then `00:12D1`). Replies start with the right byte, so clearing a flag does not release the clock with a stale byte.
 
-Clearing first would mean moving each `F095` write ahead of the data access (blocks at `00:1301`, `00:131B`, `00:1343`) and turning the blanket `FF` at `00:137A` and `00:1387` into `1F`, in every bank. The sum would be `0x0178`. Not tested, and not safe to flash.
+What explains a stop after byte 1 is the `FF` clear: it is the one step that only runs in that first interrupt. The loops' order can lose a flag at any byte, which would also stop transfers midway, and none did. A request cut after its first byte needs both when the handler runs a byte late.
 
-Without flashing, over DisplayPort: send only requests (exercises receiving) or only raw reads of `0x6F` (exercises sending), and see which one jams and whether the menu lags.
+Inferred, not proven:
+
+- A flag is raised once, when a byte moves. The NT68F62 datasheet says so for that older chip.
+- A lost flag leaves the port silent or holding the clock, and the bridge from AUX to I2C turns that into the repeated or `FF` bytes seen.
+- Port 3 is DisplayPort.
+
+Nothing found in the firmware would free the port on a replug, an input switch or a DisplayPort version change. The menu lag needs the receiving side to stick, since only a write sets `2Ah.4`. The handler is the same on HDMI, where the byte timing is the computer's own, so a computer on HDMI is a test that needs no flash (not tried).
 
 ### The patch
 
@@ -179,6 +197,40 @@ The 16-bit sum becomes `0x0EC3`, before any version change. Checked against the 
 The new code runs only after DDC/CI traffic, not at boot. So a logic bug in it should stay silent with the video cables unplugged, leaving the menu and the USB update to undo it. The update question does appear with the video cable unplugged (step 1 under [Before any flash](#before-any-flash)); whether the stick is read then is untried.
 
 A raw EDID read (address `0xA0`, the `edid` stage of `tools/flash-read`) works while the monitor is healthy and fails while it is hung (2026-12-24), so more than the DDC/CI handler is down. The EDID is served by the DDC slave hardware from its own SRAM, not by the DisplayPort receiver (static reading: `19:70CB` loads it; registers `F087`, `F088`). Whether the stuck part is that hardware or what carries AUX to it is still open.
+
+### The DDC handler fix
+
+**Built, not flashed.** Flashing it needs the owner's yes. [`patch-ddc.conf`](patch-ddc.conf) changes all six handlers in all 32 banks, and keeps the DisplayPort reset above as a fallback:
+
+1. Each byte loop clears its flag first and then touches the data register. Same instructions, new order.
+2. The clear on no-ACK or STOP writes `1F` instead of `FF`, so the address, send and receive flags survive it.
+
+```powershell
+cargo run --release --manifest-path tools/fw-patch/Cargo.toml -- devices/samsung-lu28r550uql/patch-ddc.conf
+```
+
+It writes `vendor/patched-ddc.bin`, 16-bit sum `0xBEC3`. On the stick the name is `M-R5528UGDA-0000.0[BEC3].bin`.
+
+Emulated (2026-12-26): each handler on a model of its registers, with the next byte's flag raised at every instruction boundary, then the interrupt served until the transfer ends. Wrong transfers in the DisplayPort handler (the other five differ by one at most):
+
+| Case | Samsung's | only `1F` | only the new order | both |
+| --- | --- | --- | --- | --- |
+| read, first interrupt | 10 | 0 | 10 | 0 |
+| write, first interrupt | 7 | 0 | 7 | 0 |
+| write, handler a byte late | 50 | 43 | 7 | 0 |
+| read, a later byte | 28 | 28 | 0 | 0 |
+| write, a later byte | 27 | 27 | 0 | 0 |
+
+The first three rows fail the way the reads did: only `6E` sent, nothing or only `51` received.
+
+One risk cannot be read out of the code. An earlier note called the new order not safe to flash, with no way back tested and the flags' behaviour assumed. Part of that is settled: the first byte of a read shows that clearing does not release the clock early. The rest is not. If a flag stays set for as long as its register is empty or full, instead of being raised once per byte, the new order garbles every transfer (emulated: a read gets `88 00 00 64 32 6E 02 10 00 00 F2`). Only the older chip's datasheet says it is raised once. The `1F` change has no such risk: emulated under both behaviours, it is never worse than Samsung's code.
+
+So right after a flash, read the brightness 20 times. If no reply is right, go back. If replies are right, count 300 reads again.
+
+The way back is the USB update with a file that has neither change: `patched-dp-reset.bin` as `M-R5528UGDA-0000.0[0EC3].bin` (what runs now), or Samsung's as `M-R5528UGDA-0000.0[3978].bin`. The changed code runs only when a DDC port flags I2C traffic. With every video cable unplugged none does, so the menu and the USB update work as before, even if the handler is wrong (static). What could still close that way:
+
+- The stick is not read with no video signal. The update question does appear then; reading a stick is untried.
+- A power cut during the update, if the board has one flash chip.
 
 ### Updating it
 

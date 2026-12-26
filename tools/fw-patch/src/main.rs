@@ -22,6 +22,21 @@ fn bytes(text: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// The offsets one line writes to. `*/addr` is that address in every 64 KiB bank: code an
+/// 8051 runs from any bank has a copy in each.
+fn offsets(at: &str, size: usize) -> Result<Vec<usize>, String> {
+    let hex = |text| usize::from_str_radix(text, 16).map_err(|_| format!("bad offset: {at}"));
+    match at.strip_prefix("*/") {
+        Some(addr) => {
+            let addr = hex(addr)?;
+            Ok((0..size / 0x10000)
+                .map(|bank| bank * 0x10000 + addr)
+                .collect())
+        }
+        None => Ok(vec![hex(at)?]),
+    }
+}
+
 /// Applies the conf's `patch = offset : old : new` lines to `image` and checks the sums.
 fn patch(conf: &str, image: &mut [u8]) -> Result<(), String> {
     let number = |key: &str| {
@@ -34,13 +49,18 @@ fn patch(conf: &str, image: &mut [u8]) -> Result<(), String> {
         let [at, old, new] = line.split(':').collect::<Vec<_>>()[..] else {
             return Err(format!("not `offset : old : new`: {line}"));
         };
-        let at = usize::from_str_radix(at.trim(), 16).map_err(|_| format!("bad offset: {line}"))?;
         let (old, new) = (bytes(old)?, bytes(new)?);
-        let slot = image
-            .get_mut(at..at + old.len())
-            .filter(|slot| *slot == old && old.len() == new.len())
-            .ok_or_else(|| format!("{at:#x}: old bytes don't match, or the lengths differ"))?;
-        slot.copy_from_slice(&new);
+        let at = offsets(at.trim(), image.len())?;
+        if at.is_empty() {
+            return Err(format!("nowhere to write: {line}"));
+        }
+        for at in at {
+            let slot = image
+                .get_mut(at..at + old.len())
+                .filter(|slot| *slot == old && old.len() == new.len())
+                .ok_or_else(|| format!("{at:#x}: old bytes don't match, or the lengths differ"))?;
+            slot.copy_from_slice(&new);
+        }
     }
     let (got, want) = (sum16(image), number("sum")?);
     if usize::from(got) != want {
@@ -114,5 +134,14 @@ mod tests {
         assert!(patch(&conf.replace("FF*2", "FE*2"), &mut image).is_err());
         assert_eq!(image, stock, "nothing changes when old bytes differ");
         assert!(patch(&conf.replace("0006", "0007"), &mut image).is_err());
+    }
+
+    #[test]
+    fn a_star_offset_patches_every_bank() {
+        let conf = "size = 20000\nstock_sum = 0002\nsum = 0004\npatch = */8000 : 01 : 02";
+        let mut image = vec![0; 0x20000];
+        (image[0x8000], image[0x18000]) = (1, 1);
+        patch(conf, &mut image).unwrap();
+        assert_eq!((image[0x8000], image[0x18000]), (2, 2));
     }
 }
