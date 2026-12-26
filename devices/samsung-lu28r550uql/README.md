@@ -113,6 +113,7 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 - The request-pending flag (`2Ah.4`) stays set after the 1 s timeout (`bank03:AB07`), and the main loop then waits 1 s for it twice on each pass, which would explain the menu lag. The flag alone does not explain the failing requests: the interrupt answers reads without looking at it, and any complete write would clear it.
 - A second search for the cause found no path in the code that explains every symptom. Its best reading, not proven, is that the AUX to I2C hardware stops partway through a write and leaves port 3 waiting. That search came before the 3-hour run above.
 - Input switching was traced (`bank05:CAC2`) and found to write none of the port's registers, so what it resets is not known.
+- The menu's DisplayPort reset (`bank02:85EE`, below) never writes port 3's enable, flag or interrupt mask registers (`0xF098`, `0xF095`, `0xF093`). It switches other ports off and on, not this one (static and emulated, 2026-12-26).
 
 ### A lead on the cause (not proven)
 
@@ -124,7 +125,7 @@ The gaps:
 
 - That the flag comes back that fast is assumed. If it comes with the ninth clock instead, a late handler loses one byte and recovers.
 - That a stuck port 3 also takes EDID reads down is assumed.
-- Nothing found in the firmware would free the port on a replug or an input switch.
+- Nothing found in the firmware would free the port on a replug, an input switch or a DisplayPort version change.
 - The menu lag needs the receiving side to stick, since only a write sets `2Ah.4`.
 
 Clearing first would mean moving each `F095` write ahead of the data access (blocks at `00:1301`, `00:131B`, `00:1343`) and turning the blanket `FF` at `00:137A` and `00:1387` into `1F`, in every bank. The sum would be `0x0178`. Not tested, and not safe to flash.
@@ -133,7 +134,17 @@ Without flashing, over DisplayPort: send only requests (exercises receiving) or 
 
 ### A patch to try, once there is a way back
 
-**Not tested, and not safe to flash yet.** Replugging, switching inputs and changing the menu's DisplayPort version all clear the hang, so the firmware should be able to do one of those by itself. The menu item "DisplayPort Ver." runs `bank02:85EE`, which drops hot-plug and reruns the DisplayPort setup. This patch calls it from the DDC timeout at `bank03:AB07`, after 10 timeouts in a row on port 3 with the receiver on and the monitor not in standby, then not again until a DisplayPort request completes. HDMI never triggers it.
+**Not tested, and not safe to flash yet.** Replugging, switching inputs and changing the menu's DisplayPort version all clear the hang, so the firmware should be able to do one of those by itself. The menu item "DisplayPort Ver." runs `bank02:85EE`, which drops hot-plug and reruns the DisplayPort setup, but leaves port 3 alone.
+
+The patch waits for 10 timeouts in a row at `bank03:AB07` on port 3, with the receiver on and the monitor not in standby. Then it:
+
+1. switches port 3 off (`bank06:5E5C`),
+2. runs `bank02:85EE`,
+3. switches port 3 back on (`bank06:581B`, which also clears the port's flags and restores its interrupt mask).
+
+It does not do this again until a DisplayPort request completes. HDMI never triggers it.
+
+Before the reset, the version item can also change the picture state (`bank13:0714` to `072A`, only under some conditions). The patch leaves those steps out: the item at `bank13:0925` runs the same reset without them, and `bank04:873B` can reach the DDC wait that the patch runs inside (from the call graph).
 
 The bytes are in [`patch-dp-reset.conf`](patch-dp-reset.conf). [`tools/fw-patch`](../../tools/fw-patch/src/main.rs) applies them to the stock file in `vendor/`, checks the old bytes and both sums, and writes `vendor/patched-dp-reset.bin`, a name the updater does not accept (run on 2026-12-26):
 
@@ -143,10 +154,12 @@ cargo run --release --manifest-path tools/fw-patch/Cargo.toml -- devices/samsung
 
 To make the reset come after about 1 s instead of about 10 s, the timeout could be cut from 1000 to 100 (file offset `0x3AAE2`, `E8 FC E4` to `64 E4 FC`). Those bytes are checked, but the longest real request is not measured, so it is not part of the patch.
 
-The 16-bit sum becomes `0x1526`, before any version change. Checked against the stock file and emulated (2026-12-24), with the part that loads the EDID left out. Unknown:
+The 16-bit sum becomes `0x0EC3`, before any version change. Checked against the stock file and emulated (2026-12-26), with the part that loads the EDID left out. Unknown:
 
-- Whether this reset clears the hang: that changing the version does is the owner's report, not probed. To check without flashing, probe while hung, change the version, and probe again.
+- Whether this clears the hang. That changing the version does is the owner's report, not probed. To check without flashing, probe while hung, change the version, and probe again.
+- Whether switching port 3 off releases a held clock. That is chip behaviour, and no datasheet was found.
 - Whether port 3 is DisplayPort. If not, the patch never runs when it should.
+- How often a hang leaves a write half done, the kind that makes the menu lag. The patch sees no other kind.
 - Whether XDATA `0xAFF8`, used to count, is really free.
 - How long the screen stays black, and how Windows takes it.
 
@@ -172,15 +185,14 @@ In the decompiled code (2026-12-24, none of it tested):
 
 Decided on 2026-12-26: the owner will not open the monitor. So there is no flash programmer and no copy of both chips, and new firmware goes in the way Samsung's does, from a USB stick.
 
-[AGENTS.md](../../AGENTS.md) still allows no flash until a way back has been tested. Without opening, the only one it accepts is the programming mode over the video cable (below), which nothing has reached yet. So steps 4 and 5 are blocked until that can write, unless the owner changes the rule for this monitor.
+[AGENTS.md](../../AGENTS.md) still allows no flash until a way back has been tested. Without opening, the only one it accepts is the programming mode over the video cable (below), which nothing has reached yet. So step 4 is blocked until that can write, unless the owner changes the rule for this monitor.
 
 Safest first. Steps 1 to 3 change nothing in the flash, and only step 1 has been done.
 
 1. **Is the update prompt there with no video cable?** Yes (2026-12-26): with no USB stick, the owner got the question about updating via USB with the video cable unplugged. They did not say whether pushing the joystick down or holding it pressed did it. Whether a stick is read in that state is untried.
-2. **Does the reset the patch uses clear a hang?** Next time it hangs, change "DisplayPort Ver." in the menu, then probe. If DDC/CI stays dead, the patch is no use.
+2. **Does the menu's reset clear a hang?** Next time it hangs, change "DisplayPort Ver." in the menu, then probe. If DDC/CI comes back, the reset alone is enough. If it stays dead, only the patch's port 3 switch is left to help, and that cannot be tried without flashing.
 3. **Does the video cable reach the flash?** Still unknown. [`tools/flash-read`](../../tools/flash-read/README.md) `probe` cannot be sent from Windows: the owner approved it on 2026-12-26, NVIDIA's driver refused the first entry byte as an invalid argument, and no ISP traffic reached the monitor (brightness read 5 times right after). It needs Linux, which over DisplayPort sends part of the entry, or a Raspberry Pi on the DDC pins of an HDMI cable, which sends all of it. Each try needs a yes: it is unknown traffic and probably stops the monitor until its power is unplugged.
-4. **Samsung's own file over USB.** A real flash, with a yes for this one. Put it on the stick as `M-R5528UGDA-0000.0[3978].bin`, with no other `.bin`: the updater takes only a version newer than the installed one, or `0000.0`. This tries the name and the path on this monitor with a file known to be good.
-5. **The patched file**, only after 1 to 4 and with its own yes, as `M-R5528UGDA-0000.0[1526].bin`.
+4. **The patched file**, only after 1 to 3 and with its own yes, as `M-R5528UGDA-0000.0[0EC3].bin`, with no other `.bin` on the stick: the updater takes only a version newer than the installed one, or `0000.0`. It would be the first file ever flashed on this monitor, so the name, the sum check and the coprocessor's writing are all untried until then. Samsung's own file is not flashed first as a rehearsal: the owner wants an install to be worth something (2026-12-26).
 
 Ways back without opening, neither tested:
 
