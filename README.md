@@ -8,7 +8,7 @@ Flashing monitor firmware can brick the monitor, and there is no warranty.
 
 | Device | Firmware | What works | Not yet |
 | --- | --- | --- | --- |
-| [Samsung UR55 28"](devices/samsung-lu28r550uql/README.md) (LU28R550UQL) | Novatek, 8051 (`M-R5528UGDA-1007.1`) | Brightness from the PC; replugging DisplayPort or switching inputs recovers DDC/CI | The cause of the hang, flashing |
+| [Samsung UR55 28"](devices/samsung-lu28r550uql/README.md) (LU28R550UQL) | Novatek, 8051 (`M-R5528UGDA-1007.1`) | Brightness from the PC; replugging DisplayPort or switching inputs recovers DDC/CI; the USB update accepted a patched file | The cause of the hang, and whether the flashed patch clears it |
 
 ## Add a device
 

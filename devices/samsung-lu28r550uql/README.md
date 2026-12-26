@@ -8,7 +8,8 @@ Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change
 - Ports: HDMI 1, HDMI 2, DisplayPort, SERVICE (USB, for updates), 19 V DC ([manual](https://downloadcenter.samsung.com/content/UM/202004/20200424093114575/BN46-01082A-Eng.pdf), p. 13).
 - Tested from Windows 11, GeForce RTX 3060 Ti, driver 32.0.16.2147, over DisplayPort.
 - **Until the evening of 2026-12-24 a KVM switch sat between the PC and this monitor**, unnoticed while measuring. Everything below went through it unless it says otherwise. Since then the cable goes straight from the graphics card.
-- At about 01:57 on 2026-12-26 the owner moved it to another of the card's DisplayPort outputs, swapping with the second monitor (the one behind the KVM), to see whether the port matters. Brightness read three times right after. It hung there too, about 44 minutes after the move: `tools/ddc-watch.ps1`, reading brightness once a minute with the PC in use, saw two single unanswered reads and then three in a row. So the first output was not the cause. The menu lagged during that hang, so it is the kind [the patch](#a-patch-to-try-once-there-is-a-way-back) looks for.
+- At about 01:57 on 2026-12-26 the owner moved it to another of the card's DisplayPort outputs, swapping with the second monitor (the one behind the KVM), to see whether the port matters. Brightness read three times right after. It hung there too, about 44 minutes after the move: `tools/ddc-watch.ps1`, reading brightness once a minute with the PC in use, saw two single unanswered reads and then three in a row. So the first output was not the cause. The menu lagged during that hang, so it is the kind [the patch](#the-patch) looks for.
+- On 2026-12-26 [the patch](#the-patch) was flashed. Everything under Faults was measured before that, on Samsung's firmware.
 
 ## Faults
 
@@ -132,9 +133,9 @@ Clearing first would mean moving each `F095` write ahead of the data access (blo
 
 Without flashing, over DisplayPort: send only requests (exercises receiving) or only raw reads of `0x6F` (exercises sending), and see which one jams and whether the menu lags.
 
-### A patch to try, once there is a way back
+### The patch
 
-**Not tested, and not safe to flash yet.** Replugging, switching inputs and changing the menu's DisplayPort version all clear the hang, so the firmware should be able to do one of those by itself. The menu item "DisplayPort Ver." runs `bank02:85EE`, which drops hot-plug and reruns the DisplayPort setup, but leaves port 3 alone.
+**Flashed on 2026-12-26; whether it clears a hang is not known yet.** No way back has been tested. Replugging, switching inputs and changing the menu's DisplayPort version all clear the hang, so the firmware should be able to do one of those by itself. The menu item "DisplayPort Ver." runs `bank02:85EE`, which drops hot-plug and reruns the DisplayPort setup, but leaves port 3 alone.
 
 The patch waits for 10 timeouts in a row at `bank03:AB07` on port 3, with the receiver on and the monitor not in standby. Then it:
 
@@ -174,7 +175,7 @@ From the manual (p. 13 and 14): put the `.bin` alone in the root of a FAT32 USB 
 In the decompiled code (2026-12-24, none of it tested):
 
 - The updater is `bank09:0176`, started from a menu table at `bank04:5A0B`. No DDC/CI command that starts it has been found.
-- The coprocessor searches the stick (`cop:0900` to `13F7`). On FAT32, if the root folder is longer than one cluster, it starts at the second cluster and never reads the first (`cop:0F90` to `0FE1`). It also takes only a file whose attribute is plain archive (`cop:11F6`), so a read-only or hidden one is skipped. Use a freshly formatted FAT32 stick with only the `.bin`. On 2026-12-26 the monitor answered "No valid update files found" to the patched file on a used stick with folders and deleted files; that this was the reason is not confirmed.
+- The coprocessor searches the stick (`cop:0900` to `13F7`). On FAT32, if the root folder is longer than one cluster, it starts at the second cluster and never reads the first (`cop:0F90` to `0FE1`). It also takes only a file whose attribute is plain archive (`cop:11F6`), so a read-only or hidden one is skipped. Use a freshly formatted FAT32 stick with only the `.bin`. On 2026-12-26 the monitor answered "No valid update files found" to the patched file on a used stick with folders and deleted files; the same file from a freshly formatted stick holding only it was accepted, which fits.
 - The file must be named `M-R5528UGDA-<version>[<sum>].bin`: a version newer than the installed one or `0000.0`, and the 16-bit sum of the file. No signature or per-bank check was seen, and the flash isn't read back.
 - A coprocessor does the flashing with its own program (`bank20:5931`). The code expects two 2 MiB SPI flash chips and writes the one it isn't running from. If the sum matches, it switches over: the boot code (`CODE:011F`) uses chip 2 when `DUALFW` is at `0xEFF0` of chip 1.
 - **A bad image with a correct sum boots every time.** The boot code has no check and no fallback.
@@ -182,22 +183,24 @@ In the decompiled code (2026-12-24, none of it tested):
 - Writing chip 1 never erases `0x0200` to `0x0FFF` (zeros in the stock file), so code put there is silently lost.
 - Accepted chips (table at `CODE:1542`): `C2 20 15` (MX25L16), `EF 40 15` (W25Q16), `1C 70 15` (EN25QH16), `A1 40 15` (FM25Q16).
 
+**Flashed once (2026-12-26).** The patched file went in as `M-R5528UGDA-0000.0[0EC3].Bin`, alone on a freshly formatted FAT32 stick, after the menu asked "Update from version 1007.1 to version 0000.0?". The monitor came back and was read right after: brightness 50, contrast 50, input `0x0F`, firmware level `0x220` (as before), power on. None of that tells the two firmwares apart, so whether the new code is the one running is not known. Only the next hang can show it.
+
 ### Before any flash
 
 Decided on 2026-12-26: the owner will not open the monitor. So there is no flash programmer and no copy of both chips, and new firmware goes in the way Samsung's does, from a USB stick.
 
-[AGENTS.md](../../AGENTS.md) still allows no flash until a way back has been tested. Without opening, the only one it accepts is the programming mode over the video cable (below), which nothing has reached yet. So step 4 is blocked until that can write, unless the owner changes the rule for this monitor.
+[AGENTS.md](../../AGENTS.md) still allows no flash until a way back has been tested. Without opening, the only one it accepts is the programming mode over the video cable (below), which nothing has reached yet. The owner set that aside for this one flash.
 
-On 2026-12-26 the owner chose to flash the patched file anyway, with steps 2 and 3 not done, accepting that it may leave the monitor dead for good. The patch had never run on a monitor. No result is recorded yet.
+On 2026-12-26 the owner chose to flash the patched file anyway, with steps 2 and 3 not done, accepting that it may leave the monitor dead for good. The patch had never run on a monitor before.
 
-Safest first. Steps 1 to 3 change nothing in the flash, and only step 1 has been done.
+The plan, safest first. Steps 1 to 3 change nothing in the flash; only step 1 was done before the patched file went in.
 
 1. **Is the update prompt there with no video cable?** Yes (2026-12-26): with no USB stick, the owner got the question about updating via USB with the video cable unplugged. They did not say whether pushing the joystick down or holding it pressed did it. Whether a stick is read in that state is untried.
 2. **Does the menu's reset clear a hang?** Next time it hangs, change "DisplayPort Ver." in the menu, then probe. Not practical so far: during a hang on 2026-12-26 the owner tried, and the menu was too slow and jammed to reach the item. If it cannot be done, the menu's reset stays untested on this monitor. A success does not prove the patch's path: before `bank02:85EE` the menu can also run `bank13:E9B0`, `bank04:873B` and `bank13:0D6F` (`bank13:071C` to `072A`), and the patch does not. So with the patch the picture might stay black until a replug. If DDC/CI stays dead, only the patch's port 3 switch is left to help, and that cannot be tried without flashing. The patch also covers only the hang that makes the menu lag (`2Ah.4` left set). Once it fires it clears that flag even if DDC/CI is still dead, so judge it by a DDC/CI read, not by the lag.
 3. **Does the video cable reach the flash?** Still unknown. [`tools/flash-read`](../../tools/flash-read/README.md) `probe` cannot be sent from Windows: the owner approved it on 2026-12-26, NVIDIA's driver refused the first entry byte as an invalid argument, and no ISP traffic reached the monitor (brightness read 5 times right after). It needs Linux, which over DisplayPort sends part of the entry, or a Raspberry Pi on the DDC pins of an HDMI cable, which sends all of it. Each try needs a yes: it is unknown traffic and probably stops the monitor until its power is unplugged.
-4. **The patched file**, only after 1 to 3 and with its own yes, as `M-R5528UGDA-0000.0[0EC3].bin`, with no other `.bin` on the stick: the updater takes only a version newer than the installed one, or `0000.0`. It would be the first file ever flashed on this monitor, so the name, the sum check and the coprocessor's writing are all untried until then. Samsung's own file is not flashed first as a rehearsal: the owner wants an install to be worth something (2026-12-26). Type the sum in capitals: the name parser takes `0` to `9` and `A` to `F` only (`cop:78D3`, read 2026-12-26). The monitor will still report 1007.1 afterwards, because the patch does not change the version.
+4. **The patched file**: flashed on 2026-12-26, ahead of steps 2 and 3, as `M-R5528UGDA-0000.0[0EC3].bin` with no other `.bin` on the stick. The updater takes only a version newer than the installed one, or `0000.0`. Type the sum in capitals: the name parser takes `0` to `9` and `A` to `F` only (`cop:78D3`, read 2026-12-26). Samsung's own file was not flashed first as a rehearsal: the owner wanted an install to be worth something.
 
-Ways back without opening, neither tested:
+Ways back without opening, neither tested (the USB update has worked once, on a monitor running Samsung's firmware):
 
 - The USB update again, with Samsung's file renamed `M-R5528UGDA-0000.0[3978].bin`. Under its own name it is rejected: the patched firmware still says 1007.1, and the updater takes only a newer version or `0000.0` (`bank09:0454` to `0467`). The monitor has to start, reach the menu and read the stick. Safest is to unplug DisplayPort and take the picture from HDMI: then the patch cannot fire (static, and only if port 3 is DisplayPort), and nothing depends on reading a stick with no signal, which is untried (step 1 only showed the question).
 - The programming mode over the video cable, if step 3 answers. Only this one might reach a monitor that no longer starts, and a tool that writes through it would still have to be built.
