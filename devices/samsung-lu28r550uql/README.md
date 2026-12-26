@@ -50,6 +50,15 @@ Counted again on 2026-12-26 about 04:00, from Windows over DisplayPort through N
 - A second monitor on the same GPU, same tool: 240 of 240 good.
 - Of 300 reads 50 ms apart, 90 were good, 168 were read errors and 1 a request error. The other 41 came back broken, each in one of three ways: `51 FF FF` (18, only the first byte of the request), `6E 6E 6E` (15, only the first byte of the reply), or `6E 80 BE` repeating (8, the null message). None stopped midway.
 
+**The transfer right after a request is the one that stalls** (2026-12-26, NVAPI over DisplayPort, on the patched handler described [below](#the-ddc-handler-fix), which damages replies, so only errors and timing count here):
+
+- Reads with no request before them: 0 of 100 failed, at 0.5 ms each (3 or 11 bytes).
+- A read 50 ms after a request: 25 and 32 of 50 failed, typically after 6.5 ms. Requests themselves never failed.
+- Even an EDID read right after a request failed 16 of 50 times. The DDC/CI handler has no part in EDID reads, so the port, or what carries AUX to it, is left holding the bus.
+- A second monitor, same test: no failures, 0.7 ms.
+
+Samsung's handler gave the same share of read errors (56%, above). Why the bus is held is not known. The older NT68F62 holds the clock while a received byte goes unread; whether that is what happens here would take seeing the port from inside.
+
 ### What works over DDC/CI
 
 | Code | What | Tried (2026-12-24) |
