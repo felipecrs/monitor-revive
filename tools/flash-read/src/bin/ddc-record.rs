@@ -24,9 +24,12 @@ const USAGE: &str = "usage: ddc-record <device.conf> --bus <bus> <command>
 On the test build, a <setting> is in,data,one: wait <in> (0-255) as the DisplayPort interrupt
 starts, wait <data> (0-255) before each byte, and one byte per interrupt if <one> is 1.
   set <setting>                 set the switches; 0,0,0 behaves as Samsung does
-  trace <setting>               read the brightness once under <setting> and print the log of it
-  bench <rounds> <setting>...   read the brightness 10 times under each setting, <rounds> times
-trace and bench leave the switches at 0,0,0. Unplugging the monitor's power clears them too.
+  trace <setting>               read the brightness once under <setting> and print the log of it;
+                                --reuse if the log's memory holds an earlier one
+  bench <rounds> [<setting>...] read 10 times under each setting, <rounds> times, and count what
+                                came back; without settings, count on any firmware
+trace and bench set the switches to 0,0,0 when they end. If one is interrupted, run set 0,0,0, or
+unplug the monitor's power.
 <bus> is a display name such as \\\\.\\DISPLAY1 on Windows, /dev/i2c-N on Linux.
 <addr> is hex, from A100, and must be memory that reads as zeros: --reuse takes it anyway, for
 one that holds an earlier log. <mask> is hex, the sources to log: 01, 02, 04 the three ports, 08
@@ -155,9 +158,9 @@ fn print_log(bus: &mut dyn Bus, addr: u16, events: u8) -> Result<(), String> {
     Ok(())
 }
 
-/// One brightness read, the way any program does it: the reply, or why there is none.
-fn brightness(bus: &mut dyn Bus) -> Result<[u8; 11], String> {
-    bus.transfer(DDC, &frame(&[0x01, 0x10]), &mut [])
+/// Get VCP `code`, the way any program does it: the reply, or why there is none.
+fn get(bus: &mut dyn Bus, code: u8) -> Result<[u8; 11], String> {
+    bus.transfer(DDC, &frame(&[0x01, code]), &mut [])
         .map_err(|e| format!("request failed: {e}"))?;
     sleep(Duration::from_millis(50));
     let mut reply = [0; 11];
@@ -166,34 +169,40 @@ fn brightness(bus: &mut dyn Bus) -> Result<[u8; 11], String> {
     Ok(reply)
 }
 
-/// What `bench` counts, in the order `kind` numbers them.
-const KINDS: [&str; 5] = ["good", "6E 6E 6E", "null", "other", "no read"];
+/// What `bench` counts, in the order `kind` numbers them. "stale" is the reply to the request
+/// before: the monitor keeps it until the next one arrives.
+const KINDS: [&str; 6] = ["good", "6E 6E 6E", "null", "stale", "other", "no read"];
 
-fn kind(got: &Result<[u8; 11], String>) -> usize {
+fn kind(got: &Result<[u8; 11], String>, code: u8) -> usize {
     match got {
-        Ok(r) if valid(r) && r[2] == 2 => 0,
+        Ok(r) if valid(r) && r[2] == 2 && r[4] == code => 0,
         Ok(r) if r[..3] == [DDC; 3] => 1,
         Ok(r) if r[..3] == [DDC, 0x80, 0xBE] => 2,
-        Ok(_) => 3,
-        Err(_) => 4,
+        Ok(r) if valid(r) && r[2] == 2 => 3,
+        Ok(_) => 4,
+        Err(_) => 5,
     }
 }
 
+/// One brightness read, in words.
 fn probe(bus: &mut dyn Bus) -> String {
-    let got = brightness(bus);
+    let got = get(bus, 0x10);
     match &got {
-        Ok(r) if kind(&got) == 0 => format!("good    {}", hex(r)),
+        Ok(r) if kind(&got, 0x10) == 0 => format!("good    {}", hex(r)),
         Ok(r) => format!("broken  {}", hex(r)),
         Err(e) => e.clone(),
     }
 }
 
 /// Set the test build's switches. `log` is WAITING to start a new log, 0 to stop it. Returns the
-/// bytes logged so far and where the log is.
-fn switches(bus: &mut dyn Bus, set: Setting, log: u8) -> Result<(u8, u16), String> {
+/// bytes logged so far, where the log is and how long it can get.
+fn switches(bus: &mut dyn Bus, set: Setting, log: u8) -> Result<(u8, u16, u8), String> {
     let data = [0xC3, 0x74, set[0], set[1], set[2], log];
-    let reply = c3(bus, &data, |r| r[5..9] == data[2..])?;
-    Ok((reply[4], u16::from_be_bytes([reply[9], reply[10]])))
+    // Firmware without the switches answers zeros, which would pass for 0,0,0: the log's address
+    // tells them apart.
+    let reply = c3(bus, &data, |r| r[5..9] == data[2..] && r[9] != 0)?;
+    let at = u16::from_be_bytes([reply[9], reply[10]]);
+    Ok((reply[4], at, reply[11]))
 }
 
 /// Run `work`, then put the switches back, whether or not it failed.
@@ -202,20 +211,29 @@ fn then_off(
     work: impl FnOnce(&mut dyn Bus) -> Result<(), String>,
 ) -> Result<(), String> {
     let done = work(bus);
-    let off = switches(bus, OFF, 0).map_err(|e| {
-        format!("{e}\nThe switches may still be on: unplug the monitor's power for 10 seconds.")
-    });
-    done.and(off.map(drop))
+    if let Err(e) = switches(bus, OFF, 0) {
+        // Printed here: `work`'s own error must not hide it.
+        eprintln!("The switches may still be on: unplug the monitor's power for 10 seconds.");
+        return done.and(Err(e));
+    }
+    done
 }
 
 /// One brightness read under `set`, and what the DisplayPort handler did during it.
-fn trace(bus: &mut dyn Bus, set: Setting) -> Result<(), String> {
+fn trace(bus: &mut dyn Bus, set: Setting, reuse: bool) -> Result<(), String> {
+    // The monitor cannot tell whether something else uses the log's memory: look first.
+    let (_, at, room) = switches(bus, OFF, 0)?;
+    if !reuse && ram(bus, at, room.into())?.iter().any(|&b| b != 0) {
+        return Err(format!(
+            "{at:04X} is in use or holds an earlier log: add --reuse to take it anyway"
+        ));
+    }
     switches(bus, set, WAITING)?;
     sleep(Duration::from_millis(200));
     println!("{}", probe(bus));
     sleep(Duration::from_millis(200));
     // Stopped with the switches off, so that reading the log back does not depend on them.
-    let (used, at) = switches(bus, OFF, 0)?;
+    let (used, ..) = switches(bus, OFF, 0)?;
     println!(
         "in/out of an interrupt; 'next' byte of the reply to send, bytes 'got' of the request"
     );
@@ -234,33 +252,49 @@ fn trace(bus: &mut dyn Bus, set: Setting) -> Result<(), String> {
             e[3]
         );
     }
+    println!("Entries after the reply's are of the command that stopped the log.");
+    if used == room {
+        println!("The log filled up: later events were dropped.");
+    }
+    println!(
+        "Unplug the monitor's power for 10 seconds before using its menu: the log wrote to RAM."
+    );
     Ok(())
 }
 
-/// Read the brightness 10 times under each setting, `rounds` times over, and count the outcomes. The
-/// settings take turns, in a different order each round, so that a change in the bus falls on all.
+/// Read 10 times under each setting, `rounds` times over, and count the outcomes. The settings take
+/// turns, in a different order each round, so that a change in the bus falls on all. With no
+/// settings, nothing is set: the count is of whatever firmware is on the monitor.
 fn bench(bus: &mut dyn Bus, rounds: usize, settings: &[Setting]) -> Result<(), String> {
-    let mut counts = vec![[0_u32; KINDS.len()]; settings.len()];
-    for round in 0..rounds {
-        for i in 0..settings.len() {
-            let i = (i + round) % settings.len();
-            switches(bus, settings[i], 0)?;
-            for _ in 0..10 {
+    let runs = settings.len().max(1);
+    let mut counts = vec![[0_u32; KINDS.len()]; runs];
+    let mut result = Ok(());
+    'rounds: for round in 0..rounds {
+        for i in 0..runs {
+            let i = (i + round) % runs;
+            if let Some(&set) = settings.get(i)
+                && let Err(e) = switches(bus, set, 0)
+            {
+                result = Err(e);
+                break 'rounds;
+            }
+            // Brightness and contrast in turn: a request that got lost reads as "stale".
+            for &code in [0x10, 0x12].iter().cycle().take(10) {
                 sleep(Duration::from_millis(100));
-                counts[i][kind(&brightness(bus))] += 1;
+                counts[i][kind(&get(bus, code), code)] += 1;
             }
         }
         eprintln!("round {} of {rounds}", round + 1);
     }
+    // Printed even when a setting stopped DDC/CI half way.
     println!("in,data,one  {}", KINDS.map(|k| format!("{k:>9}")).concat());
-    for ([i, d, o], count) in settings.iter().zip(counts) {
-        println!(
-            "{:<13}{}",
-            format!("{i},{d},{o}"),
-            count.map(|c| format!("{c:>9}")).concat()
-        );
+    for (i, count) in counts.iter().enumerate() {
+        let name = settings
+            .get(i)
+            .map_or("as it is".into(), |[i, d, o]| format!("{i},{d},{o}"));
+        println!("{name:<13}{}", count.map(|c| format!("{c:>9}")).concat());
     }
-    Ok(())
+    result
 }
 
 fn setting(text: &str) -> Result<Setting, String> {
@@ -327,14 +361,17 @@ fn run() -> Result<(), String> {
         }
         ("trace", &[s]) => {
             let s = setting(s)?;
-            return then_off(&mut bus, |bus| trace(bus, s));
+            return then_off(&mut bus, |bus| trace(bus, s, reuse));
         }
-        ("bench", &[rounds, ref list @ ..]) if !list.is_empty() => {
+        ("bench", &[rounds, ref list @ ..]) => {
             let rounds = rounds.parse().map_err(|_| USAGE)?;
             let list = list
                 .iter()
                 .map(|s| setting(s))
                 .collect::<Result<Vec<_>, _>>()?;
+            if list.is_empty() {
+                return bench(&mut bus, rounds, &list);
+            }
             return then_off(&mut bus, |bus| bench(bus, rounds, &list));
         }
         _ => {}
@@ -409,6 +446,8 @@ mod tests {
         ram: Vec<u8>,
         reply: [u8; 23],
         lose_next_request: bool,
+        /// Stock firmware: the added subcommands answer zeros.
+        stock: bool,
     }
 
     impl Bus for Monitor {
@@ -422,11 +461,19 @@ mod tests {
             }
             let data = &write[2..write.len() - 1];
             let mut reply = [0; 23];
+            if data[0] == 0x01 {
+                reply[..10].copy_from_slice(&[DDC, 0x88, 2, 0, data[1], 0, 0, 0x64, 0, 0x32]);
+                reply[10] = reply[..10].iter().fold(0x50, |sum, b| sum ^ b);
+                self.reply = reply;
+                return Ok(());
+            }
             reply[..4].copy_from_slice(&[DDC, 0x94, data[0], data[1]]);
-            if data[1] == 0x74 {
+            if self.stock {
+                // zeros
+            } else if data[1] == 0x74 {
                 reply[4] = 8; // bytes logged
                 reply[5..9].copy_from_slice(&data[2..6]);
-                reply[9..11].copy_from_slice(&[0xA6, 0x00]);
+                reply[9..12].copy_from_slice(&[0xA6, 0x00, 0x7C]);
             } else if data[1] == 0x72 {
                 let at = usize::from(u16::from_be_bytes([data[2], data[3]]) & 0xFFF0) - 0xA600;
                 reply[4..20].copy_from_slice(&self.ram[at..at + 16]);
@@ -466,12 +513,23 @@ mod tests {
             ram: (0..64).collect(),
             reply: [0; 23],
             lose_next_request: false,
+            stock: false,
         };
-        assert_eq!(switches(&mut bus, [9, 8, 1], WAITING), Ok((8, 0xA600)));
+        assert_eq!(
+            switches(&mut bus, [9, 8, 1], WAITING),
+            Ok((8, 0xA600, 0x7C))
+        );
         // The reply to that one is still there: it must not pass for the switches being off.
         bus.lose_next_request = true;
-        assert_eq!(switches(&mut bus, OFF, 0), Ok((8, 0xA600)));
+        assert_eq!(switches(&mut bus, OFF, 0), Ok((8, 0xA600, 0x7C)));
         assert_eq!(bus.reply[5..9], [0, 0, 0, 0]);
+        // Zeros from firmware without the switches are not a confirmation.
+        bus.stock = true;
+        assert!(switches(&mut bus, OFF, 0).is_err());
+        // A lost request leaves the reply before it, to the other code.
+        assert_eq!(kind(&get(&mut bus, 0x10), 0x10), 0);
+        bus.lose_next_request = true;
+        assert_eq!(KINDS[kind(&get(&mut bus, 0x12), 0x12)], "stale");
     }
 
     #[test]
@@ -479,16 +537,16 @@ mod tests {
         let read = |bytes: [u8; 3]| {
             let mut reply = [0x6E; 11];
             reply[..3].copy_from_slice(&bytes);
-            kind(&Ok(reply))
+            KINDS[kind(&Ok(reply), 0x10)]
         };
         let good = [
             0x6E, 0x88, 0x02, 0x00, 0x10, 0x00, 0x00, 0x64, 0x00, 0x32, 0xF2,
         ];
-        assert_eq!(kind(&Ok(good)), 0);
-        assert_eq!(read([0x6E, 0x6E, 0x6E]), 1);
-        assert_eq!(read([0x6E, 0x80, 0xBE]), 2);
-        assert_eq!(read([0x6E, 0x88, 0x02]), 3);
-        assert_eq!(kind(&Err("read failed".into())), 4);
+        assert_eq!(kind(&Ok(good), 0x10), 0);
+        assert_eq!(read([0x6E, 0x6E, 0x6E]), "6E 6E 6E");
+        assert_eq!(read([0x6E, 0x80, 0xBE]), "null");
+        assert_eq!(read([0x6E, 0x88, 0x02]), "other");
+        assert_eq!(KINDS[kind(&Err("read failed".into()), 0x10)], "no read");
         assert_eq!(setting("200,0,1"), Ok([200, 0, 1]));
         for bad in ["0,0", "0,0,2", "256,0,0", "0,0,0,0", ""] {
             assert!(setting(bad).is_err(), "{bad}");
@@ -501,6 +559,7 @@ mod tests {
             ram: (0..64).collect(),
             reply: [0; 23],
             lose_next_request: false,
+            stock: false,
         };
         assert_eq!(row(&mut bus, 0xA600).unwrap()[..2], [0, 1]);
         // The reply to the row above is still there: it must not pass for the next row.
