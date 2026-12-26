@@ -133,7 +133,7 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 
 ### DDC/CI in the firmware
 
-- Six identical I2C slave port handlers in the two external interrupt routines, both level-triggered: nothing that runs sets `TCON.0` or `TCON.2` (the one `SETB TCON.0`, at `07:7602`, has no caller). Flag registers: XDATA `0xF03C`, `0xF044`, `0xF08C`, `0xF094`, `0xF09E`, `0xF0BB`. The setup code enables three of them, matching the three inputs. DisplayPort is probably port 3 (`CODE:1000`, registers `0xF091` to `0xF098`).
+- Six identical I2C slave port handlers in the two external interrupt routines, both level-triggered: nothing that runs sets `TCON.0` or `TCON.2` (the one `SETB TCON.0`, at `07:7602`, has no caller). Flag registers: XDATA `0xF03C`, `0xF044`, `0xF08C`, `0xF094`, `0xF09E`, `0xF0BB`. The setup code enables three of them, matching the three inputs. DisplayPort is port 3 ([seen by the recorder](#what-the-recorder-showed); `CODE:1000`, registers `0xF091` to `0xF098`).
 - A request is received into XDATA `0xACF5` and the reply sent from `0xACA5`. The main loop waits for it, with a 1 s timeout, at `bank03:AAD3`.
 - The dispatcher at `bank03:A2BB` handles `01` (get), `03` (set), `07` (timing), `0C` (save), `F3` (capabilities) and the vendor commands `C3`, `C4`, `CB`, `CC`.
 - `4E` is in the capability string but not in that dispatcher, which ignores it.
@@ -148,7 +148,7 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 
 **Flashing the fix built on this showed it is wrong** ([the result](#the-ddc-handler-fix), 2026-12-26). The part about the registers stands.
 
-Of the 41 broken replies counted on 2026-12-26, 33 stopped right after the first byte, one way or the other; the other 8 were the whole null message ([the counts](#ddcci-stops-answering)). The port handler was read again with that in mind (static and emulated, 2026-12-26). Addresses are the DisplayPort one's (port 3, probably); the other five are the same code.
+Of the 41 broken replies counted on 2026-12-26, 33 stopped right after the first byte, one way or the other; the other 8 were the whole null message ([the counts](#ddcci-stops-answering)). The port handler was read again with that in mind (static and emulated, 2026-12-26). Addresses are the DisplayPort one's (port 3, [seen by the recorder](#what-the-recorder-showed)); the other five are the same code.
 
 | Register | Use in the handler | Bits, matched to the older [NT68F62 datasheet](https://www.qdatasheet.com/pdf-html/55891/Novatek/41page/NT68F62.html) |
 | --- | --- | --- |
@@ -169,7 +169,7 @@ Inferred, not proven:
 - The `FF` clear is what stops a transfer after byte 1. It is the one step that runs only in that first interrupt, while the loops' order would also stop transfers midway, and none did. It can only wipe a flag raised within about 10 instructions of the handler touching the data register, and a byte takes about 90 µs at 100 kHz, so the chip would have to ask for the next byte as the current one starts, or the handler run late. Neither the CPU speed nor the bus rate is measured.
 - A flag is raised once, when a byte moves. The NT68F62 datasheet says so for that older chip.
 - A lost flag leaves the port silent or holding the clock, and the bridge from AUX to I2C turns that into the repeated or `FF` bytes seen.
-- Port 3 is DisplayPort.
+- Port 3 is DisplayPort. [Confirmed](#what-the-recorder-showed) later.
 
 Nothing found in the firmware would free the port on a replug, an input switch or a DisplayPort version change. The menu lag needs the receiving side to stick, since only a write sets `2Ah.4`. The handler is the same on HDMI, where the byte timing is the computer's own, so a computer on HDMI is a test that needs no flash (not tried).
 
@@ -259,7 +259,7 @@ The way back is the USB update with a file that has neither change: `patched-dp-
 
 ### The recorder
 
-Built and emulated (2026-12-26), **not flashed**. It is there to show what the monitor does between a request and the next transfer, which is the one that [stalls](#ddcci-stops-answering), and which port is DisplayPort.
+Built, emulated, then flashed by USB (2026-12-26); [what it showed](#what-the-recorder-showed) is below. It is there to show what the monitor does between a request and the next transfer, which is the one that [stalls](#ddcci-stops-answering), and which port is DisplayPort.
 
 [`patch-recorder.conf`](patch-recorder.conf) is [the patch](#the-patch) plus a logger. [`tools/fw-patch`](../../tools/fw-patch/src/main.rs) writes `vendor/patched-recorder.bin`, 16-bit sum `0x9555`; on the stick it is `M-R5528UGDA-0000.0[9555].bin`.
 
@@ -286,12 +286,33 @@ The logger sits at `FF55` in all 32 banks (159 of the 163 bytes no bank uses), t
 Where the log goes:
 
 - The monitor accepts a log that starts at `A100` or above and ends below `AEFF`. Page `A0` is out because the interrupt routines save registers at `A000` and `A011` and put them back, so log bytes there would end up in hardware registers.
-- **No stretch large enough can be proven unused**: the code refers to RAM all over that range. `ddc-record` refuses memory that does not read as zeros, which is weak evidence: the boot code zeroes all of it, and the longest stretch the code never names is 121 bytes, 13 events. Read `A100`-`AEFF` first (`peek A100 224`), after some menu use. Row `ACA0` reads wrong: it is where the reply is built. A stretch that is in use after all gets log bytes wherever its owner looks, including in pointers it may write through, until the next power cycle; anything it saves as a setting needs a factory reset.
+- On the monitor, `A5F4` to `A66F` read as zeros (and `A574` to `A5F3` holds an EDID block), so the logs went to `A5F4`, 10 events, with no ill effect seen (2026-12-26). **No stretch large enough for a long log can be proven unused**: the code refers to RAM all over that range. `ddc-record` refuses memory that does not read as zeros, which is weak evidence: the boot code zeroes all of it, and the longest stretch the code never names is 121 bytes, 13 events. Read `A100`-`AEFF` first (`peek A100 224`), after some menu use. Row `ACA0` reads wrong: it is where the reply is built. A stretch that is in use after all gets log bytes wherever its owner looks, including in pointers it may write through, until the next power cycle; anything it saves as a setting needs a factory reset.
 - The state is at `AFF9`-`AFFD`. Nothing in the firmware names those bytes, but two arrays in page `AF` are indexed by values nobody has bounded (they would reach it at index 48 and 100). `peek AFF0` after menu use shows whether they are zero.
 
 Also not known: how much the logger delays a port interrupt (about 125 instructions while recording and 20 otherwise; neither the CPU speed nor the tick is measured), how deep the stack gets (the hooks add up to 19 bytes of the 147), and whether reading the port's mask register has side effects.
 
 The way back is the same as below. If the new code crashes on DDC/CI traffic, unplug the video cable first.
+
+### What the recorder showed
+
+All on 2026-12-26, over DisplayPort through NVAPI, with the log at `A5F4`.
+
+- **Our build runs.** `C3 72` answers with the address it was asked for, which stock never does. So a USB flash does install a patched file, and [the reset patch](#the-patch) in the same build is running.
+- **DisplayPort is port 3.** No other port logged anything.
+- A good 11-byte read takes five "send the next byte" interrupts, each loading two bytes or more. The reply is ready 1 to 2 ms after the request. A tick is about 1 ms (195 to 197 ticks across a 200 ms sleep).
+- **Reads that break off:** in all 7 read errors and the one `6E 6E 6E` reply captured, the handler loaded bytes 0 to 4, 5 or 6 in two interrupts, and no third one came.
+- **Requests that arrive wrong:** one was logged as `51 82 01 01` where the PC sent `51 82 01 10`, a byte taken twice. The monitor then answers with the null message, `6E 80 BE`.
+
+**Slowing port 3's interrupt cuts the first-byte stalls.** Logging takes about 125 instructions per interrupt, against 20 when the recorder is off or idle. Brightness reads 50 ms after the request, switching between conditions read by read:
+
+| Port 3's interrupt | Reads | Good | First byte only (`6E 6E 6E`) | Null message (`6E 80 BE`) | Read error |
+| --- | --- | --- | --- | --- | --- |
+| As usual (recorder off, idle, or logging only the main loop) | 290 | 122 | 110 | 19 | 39 |
+| Slowed by logging it | 190 | 118 | 12 | 26 | 34 |
+
+Slowing the request's reception as well did not reduce null messages (11 of 90 against 7 of 90). So the delay is not a whole fix: garbled requests and read errors remain. Why it helps is not known.
+
+The measurement switched the recorder with `C3 73` before each read, from a script that is not in the repository.
 
 ### Updating it
 
@@ -308,7 +329,7 @@ In the decompiled code (2026-12-24, none of it tested):
 - Writing chip 1 never erases `0x0200` to `0x0FFF` (zeros in the stock file), so code put there is silently lost.
 - Accepted chips (table at `CODE:1542`): `C2 20 15` (MX25L16), `EF 40 15` (W25Q16), `1C 70 15` (EN25QH16), `A1 40 15` (FM25Q16).
 
-**Flashed once (2026-12-26).** The patched file went in as `M-R5528UGDA-0000.0[0EC3].Bin`, alone on a freshly formatted FAT32 stick, after the menu asked "Update from version 1007.1 to version 0000.0?". The monitor came back and was read right after: brightness 50, contrast 50, input `0x0F`, firmware level `0x220` (as before), power on. None of that tells the two firmwares apart, so whether the new code is the one running is not known. Only the next hang can show it. The patch's reset can blank the screen: no black blink has been seen since the flash (2026-12-26), and the owner would be very unhappy if black flashes started during work.
+**Flashed once (2026-12-26).** The patched file went in as `M-R5528UGDA-0000.0[0EC3].Bin`, alone on a freshly formatted FAT32 stick, after the menu asked "Update from version 1007.1 to version 0000.0?". The monitor came back and was read right after: brightness 50, contrast 50, input `0x0F`, firmware level `0x220` (as before), power on. None of that tells the two firmwares apart. The [recorder](#the-recorder) build flashed later does, so a patched file does run. Whether the reset patch ends a hang only the next hang can show. The patch's reset can blank the screen: no black blink has been seen since the flash (2026-12-26), and the owner would be very unhappy if black flashes started during work.
 
 ### Before any flash
 
