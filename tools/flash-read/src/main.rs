@@ -1,11 +1,9 @@
-mod isp;
 #[cfg(target_os = "linux")]
-mod linux;
+use flash_read::linux;
 #[cfg(windows)]
-mod nvapi;
-mod sim;
-
-use isp::{Bus, CHUNK, Device, INTERRUPTED, Session, SpiRead};
+use flash_read::nvapi;
+use flash_read::{isp, sim};
+use isp::{Bus, CHUNK, Device, INTERRUPTED, Session, SpiRead, check_monitor};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -78,29 +76,6 @@ impl<B: Bus> Bus for Trace<B> {
         println!("{}, STOP  (ACKs ignored) {how}", bytes.join(", "));
         Ok(how)
     }
-}
-
-/// Read the EDID on the chosen bus and stop unless it is a monitor the device file names.
-fn check_monitor(bus: &mut dyn Bus, dev: &Device) -> Result<(), String> {
-    let mut edid = [0; 12];
-    bus.transfer(0xA0, &[0], &mut edid)?;
-    if edid[..8] != [0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0] {
-        return Err("no EDID on this bus: the header does not match".into());
-    }
-    let vendor = u16::from_be_bytes([edid[8], edid[9]]);
-    let letters: String = [10, 5, 0]
-        .iter()
-        .map(|s| char::from(b'@' + (vendor >> s & 31) as u8))
-        .collect();
-    let id = format!("{letters}{:04X}", u16::from_le_bytes([edid[10], edid[11]]));
-    if !dev.edid.contains(&id) {
-        return Err(format!(
-            "the monitor on this bus is {id}, not {:?}; nothing else was sent",
-            dev.edid
-        ));
-    }
-    println!("monitor: {id}");
-    Ok(())
 }
 
 /// The `id` stage, inside a session: which chip is selected, what it is, its status register.

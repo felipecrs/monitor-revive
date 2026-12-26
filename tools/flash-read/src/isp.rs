@@ -22,6 +22,29 @@ pub trait Bus {
     fn address_chain(&mut self, addrs: &[u8]) -> Result<String, String>;
 }
 
+/// Read the EDID on the chosen bus and stop unless it is a monitor the device file names.
+pub fn check_monitor(bus: &mut dyn Bus, dev: &Device) -> Result<(), String> {
+    let mut edid = [0; 12];
+    bus.transfer(0xA0, &[0], &mut edid)?;
+    if edid[..8] != [0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0] {
+        return Err("no EDID on this bus: the header does not match".into());
+    }
+    let vendor = u16::from_be_bytes([edid[8], edid[9]]);
+    let letters: String = [10, 5, 0]
+        .iter()
+        .map(|s| char::from(b'@' + (vendor >> s & 31) as u8))
+        .collect();
+    let id = format!("{letters}{:04X}", u16::from_le_bytes([edid[10], edid[11]]));
+    if !dev.edid.contains(&id) {
+        return Err(format!(
+            "the monitor on this bus is {id}, not {:?}; nothing else was sent",
+            dev.edid
+        ));
+    }
+    println!("monitor: {id}");
+    Ok(())
+}
+
 /// The values of one monitor, read from its `flash-read.conf`.
 pub struct Device {
     pub edid: Vec<String>,

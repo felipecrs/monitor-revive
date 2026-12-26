@@ -64,3 +64,7 @@ The exit sequence is sent on errors and Ctrl+C. If the process is killed, or the
 - The coprocessor only reads flash IDs through this controller. Read data (`03`) and read status (`05`) rest on the controller passing any opcode through.
 - After the first ID read the coprocessor writes `F04C`, `D929` and `F0FF`, and the updater `F0DE`, `F067` and `F1E0`. None of those is sent here. If the ISP drops out during a long dump or cannot follow the bus speed, look there.
 - The second flash chip is not read: selecting it needs a GPIO write.
+
+## ddc-record
+
+The second program in this crate reads back the [recorder firmware](../../devices/samsung-lu28r550uql/README.md#the-recorder) over ordinary DDC/CI, using the same buses. It sends the factory command `C3`, only to a monitor the device file names, and it does nothing on stock firmware.

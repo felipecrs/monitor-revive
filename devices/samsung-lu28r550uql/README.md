@@ -257,6 +257,36 @@ The way back is the USB update with a file that has neither change: `patched-dp-
 - Switching to HDMI does not help here: HDMI runs the changed handler too.
 - A power cut during any update can still leave a one-chip board dead.
 
+### The recorder
+
+Built and emulated (2026-12-26), **not flashed**. It is there to show what the monitor does between a request and the next transfer, which is the one that [stalls](#ddcci-stops-answering), and which port is DisplayPort.
+
+[`patch-recorder.conf`](patch-recorder.conf) is [the patch](#the-patch) plus a logger. [`tools/fw-patch`](../../tools/fw-patch/src/main.rs) writes `vendor/patched-recorder.bin`, 16-bit sum `0xA7F3`; on the stick it is `M-R5528UGDA-0000.0[A7F3].bin`.
+
+It is off after every power-up. While off, the three enabled port handlers and the AUX handlers write the same bytes and leave the same registers as stock (emulated). While on, each event takes 9 bytes: the source, four bytes, bytes received so far, next byte to send, the low byte of the timer interrupt's tick counter (IRAM `47h`), and `TH0`.
+
+| Source | Hooked at | The four bytes |
+| --- | --- | --- |
+| ports 1, 2, 3 | `00:11C9`, `00:210E`, `00:12B0` | control, status, mask, flags, as the handler starts |
+| DisplayPort AUX | `00:10D8`, `00:1129` | the request header at `A9D6` |
+| request, reply | `bank03:A295`, `bank03:A3BC` | the first four bytes at `ACF5`, `ACA5` |
+
+The factory command `C3` gets two subcommands, which stock answers with zeros: `72 hi lo` reads 16 bytes of RAM, and `73 mask n hi lo` logs the next `n` events at `hi:lo` (`n` 0 stops). `ddc-record` drives them:
+
+```powershell
+cargo run --release --manifest-path tools/flash-read/Cargo.toml --bin ddc-record -- devices/samsung-lu28r550uql/flash-read.conf --bus '\\.\DISPLAY2' run <addr> <events>
+```
+
+The logger sits at `FF55` in all 32 banks (159 of the 163 bytes no bank uses), the two subcommands in bank 3 after the reset patch.
+
+What is not known:
+
+- **Where the log can go.** The code refers to RAM all over `A000`-`AFFF`, so no stretch large enough can be proven unused. After the flash, read it with `ddc-record ... peek A000 256` around some menu use and pick a stretch that stays zero. If it is in use after all, whatever owns it gets wrong values until the next power cycle, and a factory reset if those were saved as settings. The recorder is on for a few seconds at a time, and checks only that the address is in RAM below `AF00`.
+- Whether `AFF9`-`AFFD`, where it keeps its state, is free. Nothing in the firmware refers to it; `peek AFF0` before the first run shows whether it is zero.
+- How much the logger delays a port interrupt, about 125 instructions while on and 20 while off. Neither the CPU speed nor the tick is measured.
+
+The way back is the same as below. If the new code crashes on DDC/CI traffic, unplug the video cable first.
+
 ### Updating it
 
 From the manual (p. 13 and 14): put the `.bin` alone in the root of a FAT32 USB stick and plug it into SERVICE. With the screen on, press the joystick for the Function Key Guide, "press and hold the JOG button down" about 5 s, and choose Yes twice. The second question names the installed and the new version. The manual says an interrupted update "in general" returns to the previous version. The joystick can do this; a way to start it from the PC would be a bonus.
