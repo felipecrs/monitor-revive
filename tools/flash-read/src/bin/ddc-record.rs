@@ -33,7 +33,7 @@ starts, wait <data> (0-255) before each byte, and one byte per interrupt if <one
                                 the same, but change the brightness a few points 10 times and count
                                 how many changes arrived; it puts the brightness back at the end
 trace, bench and writes set the switches to 0,0,0 when they end. If one is interrupted, run set 0,0,0, or
-unplug the monitor's power.
+unplug the monitor's power. An interrupted writes also leaves the brightness a few points low.
 <bus> is a display name such as \\\\.\\DISPLAY1 on Windows, /dev/i2c-N on Linux.
 <addr> is hex, from A100, and must be memory that reads as zeros: --reuse takes it anyway, for
 one that holds an earlier log. <mask> is hex, the sources to log: 01, 02, 04 the three ports, 08
@@ -397,9 +397,14 @@ fn writes(bus: &mut dyn Bus, rounds: usize, settings: &[Setting]) -> Result<(), 
         then_off(bus, count)
     };
     for _ in 0..10 {
-        if write_once(bus, was) == 0 {
-            println!("brightness put back to {was}");
-            return done;
+        match write_once(bus, was) {
+            0 => {
+                println!("brightness put back to {was}");
+                return done;
+            }
+            // refused: the bus can stay held for more than a second
+            3 => sleep(Duration::from_secs(1)),
+            _ => {}
         }
     }
     eprintln!("The brightness may not be back: it was {was}.");
@@ -557,7 +562,9 @@ mod tests {
     struct Monitor {
         ram: Vec<u8>,
         reply: [u8; 23],
-        lose_next_request: bool,
+        /// How many of the next requests never arrive.
+        lose: u8,
+        set: Setting,
         /// Stock firmware: the added subcommands answer zeros.
         stock: bool,
         /// A wait on entry that the test build does not confirm.
@@ -572,7 +579,8 @@ mod tests {
             Monitor {
                 ram: (0..64).collect(),
                 reply: [0; 23],
-                lose_next_request: false,
+                lose: 0,
+                set: OFF,
                 stock: false,
                 refuse: None,
                 brightness: 50,
@@ -588,7 +596,8 @@ mod tests {
                 read.copy_from_slice(&self.reply[..read.len()]);
                 return Ok(());
             }
-            if std::mem::take(&mut self.lose_next_request) {
+            if self.lose > 0 {
+                self.lose -= 1;
                 return Ok(());
             }
             let data = &write[2..write.len() - 1];
@@ -623,6 +632,7 @@ mod tests {
             } else if data[1] == 0x74 && Some(data[2]) != self.refuse {
                 reply[4] = 8; // bytes logged
                 reply[5..9].copy_from_slice(&data[2..6]);
+                self.set.copy_from_slice(&data[2..5]);
                 reply[9..12].copy_from_slice(&[0xA6, 0x00, 0x7C]);
             } else if data[1] == 0x72 {
                 let at = usize::from(u16::from_be_bytes([data[2], data[3]]) & 0xFFF0) - 0xA600;
@@ -665,7 +675,7 @@ mod tests {
             Ok((8, 0xA600, 0x7C))
         );
         // The reply to that one is still there: it must not pass for the switches being off.
-        bus.lose_next_request = true;
+        bus.lose = 1;
         assert_eq!(switches(&mut bus, OFF, 0), Ok((8, 0xA600, 0x7C)));
         assert_eq!(bus.reply[5..9], [0, 0, 0, 0]);
         // Zeros from firmware without the switches are not a confirmation.
@@ -673,7 +683,7 @@ mod tests {
         assert!(switches(&mut bus, OFF, 0).is_err());
         // A lost request leaves the reply before it, to the other code.
         assert_eq!(kind(&get(&mut bus, 0x10), 0x10), 0);
-        bus.lose_next_request = true;
+        bus.lose = 1;
         assert_eq!(KINDS[kind(&get(&mut bus, 0x12), 0x12)], "stale");
     }
 
@@ -704,12 +714,33 @@ mod tests {
             refuse: Some(9),
             ..Monitor::default()
         };
-        assert_eq!(reads(&mut bus, 1, &[[9, 0, 0], OFF]), Ok(()));
-        // ten reads under the setting that was confirmed, none under the other
-        assert_eq!(bus.gets, 10);
+        // more than six rounds that are not confirmed, never six in a row
+        assert_eq!(reads(&mut bus, 7, &[[9, 0, 0], OFF]), Ok(()));
+        // ten reads a round under the setting that was confirmed, none under the other
+        assert_eq!(bus.gets, 70);
         // and it gives up when nothing is confirmed
         assert!(reads(&mut bus, 6, &[[9, 0, 0]]).is_err());
-        assert_eq!(bus.gets, 10);
+        assert_eq!(bus.gets, 70);
+    }
+
+    #[test]
+    fn writes_puts_the_brightness_and_the_switches_back() {
+        let mut bus = Monitor::default();
+        assert_eq!(writes(&mut bus, 1, &[[9, 0, 0]]), Ok(()));
+        assert_eq!((bus.brightness, bus.set), (50, OFF));
+    }
+
+    #[test]
+    fn an_old_reply_is_not_taken_for_the_brightness() {
+        let mut bus = Monitor {
+            brightness: 30,
+            ..Monitor::default()
+        };
+        assert_eq!(kind(&get(&mut bus, 0x10), 0x10), 0);
+        bus.brightness = 50;
+        // neither request of the first try arrives, so that reply is still there
+        bus.lose = 2;
+        assert_eq!(brightness(&mut bus), Ok(50));
     }
 
     #[test]
@@ -726,10 +757,10 @@ mod tests {
         let mut bus = Monitor::default();
         assert_eq!(row(&mut bus, 0xA600).unwrap()[..2], [0, 1]);
         // The reply to the row above is still there: it must not pass for the next row.
-        bus.lose_next_request = true;
+        bus.lose = 1;
         assert_eq!(ram(&mut bus, 0xA60F, 3).unwrap(), [15, 16, 17]);
         assert_eq!(record(&mut bus, 0xA600, 9, ALL_SOURCES).unwrap(), 7);
-        bus.lose_next_request = true;
+        bus.lose = 1;
         assert_eq!(record(&mut bus, 0xA600, 0, 0).unwrap(), 7);
         let entry = [0x04, 0x40, 0x80, 0xC0, 0x40, 2, 5, 9, 0xAB];
         assert_eq!(

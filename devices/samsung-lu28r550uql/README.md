@@ -382,7 +382,7 @@ The bus also dropped out now and then, under every setting, for a second or more
 | 70, 26 | 4 of 150 (3%) | reads too broken to check |
 
 - `in` does nothing for changes: of those that could be checked, 65% arrived at 1 and 63% at 70, in the same run.
-- A small `data` does: 55% against 72% at 0 and 10 in the longest run (about 270 tries each).
+- A small `data` does: of the changes that could be checked, 55% arrived at 0 and 72% at 10 in the longest run (about 270 tries each).
 - Reads break between `data` 18 and 26.
 
 ### The waits
@@ -395,7 +395,7 @@ Built and emulated (2026-12-26), **not flashed**. [`patch-wait.conf`](patch-wait
 
 It helps and does not cure. With these values set from the PC, 79% of single reads were good and 71% of brightness changes arrived, so a program still has to read back and try again. The second monitor reads 240 of 240. It was never measured side by side with Samsung's handler: the recorder build with its logger off read 42% in the morning and 9 to 12% in the afternoon, so only counts from one run compare.
 
-Not checked: this file on the monitor. If reads break under 14 on another cable or computer, `ddc-record ... set 70,10,0` holds until the monitor loses power.
+Not checked: this file on the monitor. If reads break under 14 on another cable or computer, `ddc-record ... set 70,10,0` holds until the monitor loses power or a `trace`, `bench` or `writes` with settings ends. To see which build is on the monitor, run `set 0,0,0`, then `peek AFF0`: the 10th and 11th bytes are `46 0E` on this one and zeros on the test build.
 
 ### Updating it
 
