@@ -135,7 +135,9 @@ pwsh -File tools/ghidra/decompile.ps1 -Firmware 'devices/samsung-lu28r550uql/ven
 - Input switching was traced (`bank05:CAC2`) and found to write none of the port's registers, so what it resets is not known.
 - The menu's DisplayPort reset (`bank02:85EE`, below) never writes port 3's enable, flag or interrupt mask registers (`0xF098`, `0xF095`, `0xF093`). It switches other ports off and on, not this one (static and emulated, 2026-12-26).
 
-### A lead on the cause (not proven)
+### A lead on the cause (ruled out)
+
+**Flashing the fix built on this showed it is wrong** ([the result](#the-ddc-handler-fix), 2026-12-26). The part about the registers stands.
 
 Of the 41 broken replies counted on 2026-12-26, 33 stopped right after the first byte, one way or the other; the other 8 were the whole null message ([the counts](#ddcci-stops-answering)). The port handler was read again with that in mind (static and emulated, 2026-12-26). Addresses are the DisplayPort one's (port 3, probably); the other five are the same code.
 
@@ -199,7 +201,15 @@ A raw EDID read (address `0xA0`, the `edid` stage of `tools/flash-read`) works w
 
 ### The DDC handler fix
 
-**Built, not flashed.** Flashing it needs the owner's yes. [`patch-ddc.conf`](patch-ddc.conf) changes all six handlers in all 32 banks, and keeps the DisplayPort reset above as a fallback:
+**Do not flash it: reads are far worse than with Samsung's handler** (flashed 2026-12-26). The update went through and the picture came back, and then:
+
+- 0 of 300 brightness reads were good, against 93 of 300 minutes earlier. Contrast, input, firmware level and power failed 30 tries each.
+- Over NVAPI, 80 raw requests: the replies that used to be good arrived with bytes missing (`6E 88 02 00 00 00 00 32 F2` for `6E 88 02 00 10 00 00 64 00 32 F2`) or as a null message.
+- Read errors (56%), only `51` (6%) and only `6E` (6%) came at about the rates Samsung's code gave (56%, 6%, 5%, 300 requests). So the `FF` clear is not what causes them.
+
+The missing bytes say that the chip asks for the next byte again when its flag is cleared before the data register is written, so the next pass writes over a byte not yet sent (inferred from the bytes). Samsung's order, data first, is the right one. A build with only the `1F` change was not flashed: with flags behaving like this, the emulation gives it the same results as Samsung's code.
+
+[`patch-ddc.conf`](patch-ddc.conf) changes all six handlers in all 32 banks, and keeps the DisplayPort reset above as a fallback:
 
 1. Each byte loop clears its flag first and then touches the data register. Same instructions, new order.
 2. The clear on no-ACK or STOP writes `1F` instead of `FF`, so the address, send and receive flags survive it.
@@ -222,14 +232,14 @@ Emulated (2026-12-26): each handler on a model of its registers, with the next b
 
 The first three rows fail the way the reads did: only `6E` sent, nothing or only `51` received. In emulation, the request cut after `51` needs both changes.
 
-Two things about the chip cannot be read out of the code, and an earlier note called the new order not safe to flash partly for that:
+Before the flash, two things about the chip could not be read out of the code:
 
 - Clearing a flag must not release the clock before the data register is touched. The datasheet ties the release to the data register. The first byte of a read clears flag 6 only 3 instructions before it writes, and gets the right byte; the new loops leave 8 to 10, so this is weak evidence.
 - A flag must be raised once per byte. If it instead stays set for as long as its register is empty or full, the new order garbles every transfer (emulated: a read gets `88 00 00 64 32 6E 02 10 00 00 F2`). Only the older chip's datasheet says it is raised once.
 
 The `1F` change has no such risk: emulated under both behaviours, it is never worse than Samsung's code.
 
-So right after a flash, count 300 brightness reads 50 ms apart. Before it, 93 of 300 were good (2026-12-26). Go back if the count is clearly lower, not only if every reply is wrong.
+The second one is what failed. After any flash here, count 300 brightness reads 50 ms apart and compare with the same count just before.
 
 The way back is the USB update with a file that has neither change: `patched-dp-reset.bin` as `M-R5528UGDA-0000.0[0EC3].bin`, or Samsung's as `M-R5528UGDA-0000.0[3978].bin`. The changed code runs only when a DDC port flags I2C traffic (static). The EDID is served by hardware.
 
