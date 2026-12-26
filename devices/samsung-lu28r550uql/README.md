@@ -8,6 +8,7 @@ Over DisplayPort it stops answering DDC/CI after a while, so the PC can't change
 - Ports: HDMI 1, HDMI 2, DisplayPort, SERVICE (USB, for updates), 19 V DC ([manual](https://downloadcenter.samsung.com/content/UM/202004/20200424093114575/BN46-01082A-Eng.pdf), p. 13).
 - Tested from Windows 11, GeForce RTX 3060 Ti, driver 32.0.16.2147, over DisplayPort.
 - **Until the evening of 2026-12-24 a KVM switch sat between the PC and this monitor**, unnoticed while measuring. Everything below went through it unless it says otherwise. Since then the cable goes straight from the graphics card.
+- At about 01:57 on 2026-12-26 the owner moved it to another of the card's DisplayPort outputs, swapping with the second monitor (the one behind the KVM), to see whether the port matters. Brightness read three times right after. Whether it hangs on this port is still to be seen.
 
 ## Faults
 
